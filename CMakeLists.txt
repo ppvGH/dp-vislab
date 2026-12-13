@@ -25,9 +25,21 @@ endif()
 
 # Testing
 include(CTest)
+option(DP_VISLAB_ENABLE_COVERAGE "Enable GCC coverage for the native tests" OFF)
+
 if(BUILD_TESTING)
     add_executable(test_core tests/test_core.cpp)
     target_link_libraries(test_core PRIVATE pendulum_core)
+
+    if(DP_VISLAB_ENABLE_COVERAGE)
+        if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+            message(FATAL_ERROR "Native test coverage requires GCC")
+        endif()
+
+        target_compile_options(test_core PRIVATE --coverage -O0)
+        target_link_options(test_core PRIVATE --coverage)
+    endif()
+
     add_test(NAME equilibrium_stays_at_rest COMMAND test_core)
 endif()
 
