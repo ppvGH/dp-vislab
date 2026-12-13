@@ -58,3 +58,25 @@ jobs:
           name: cpp-coverage
           path: build/coverage/report/
           if-no-files-found: error
+
+  wheels:
+    name: CPU wheel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+
+      - name: Build and test wheel
+        uses: pypa/cibuildwheel@v4.3.5
+
+      - name: Upload wheel
+        uses: actions/upload-artifact@v7
+        with:
+          name: wheel-cp313-${{ matrix.os }}
+          path: wheelhouse/*.whl
+          if-no-files-found: error
