@@ -8,7 +8,10 @@ version = "0.1.0"
 description = "Double pendulum simulation"
 readme = "README.md"
 requires-python = ">=3.13"
-dependencies = ["numpy"]
+dependencies = ["numpy", "matplotlib"]
+
+[project.scripts]
+dp-vislab = "dp_vislab.cli:main"
 
 [tool.scikit-build]
 wheel.packages = ["src/dp_vislab"]
