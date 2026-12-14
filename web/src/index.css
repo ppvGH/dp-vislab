@@ -10,3 +10,6 @@ canvas { display: block; width: 100%; height: auto; background: #fff; outline: 1
 .scale { width: min(45%, 180px); height: 12px; background: linear-gradient(to right, hsl(200, 80%, 82%), hsl(200, 80%, 26%)); }
 .empty { display: inline-block; width: 12px; height: 12px; background: #dfe4ec; }
 @media (max-width: 720px) { .panels { grid-template-columns: 1fr; } }
+.map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.map-controls button, .map-controls select { font: inherit; }
+.empty.pending { background: #fff; outline: 1px solid #d5deeb; }

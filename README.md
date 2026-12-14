@@ -22,6 +22,8 @@ initial angles.
 Open the [live demo](https://ppvgh.github.io/dp-vislab/) and click a cell to
 animate its trajectory. The browser loads a precomputed map and uses the same
 C++ simulator compiled to WebAssembly to compute the selected trajectory.
+Select **Generate with WebGPU** to compute a new map and see the cells change
+color as their pendulums flip.
 
 ## Documentation
 
