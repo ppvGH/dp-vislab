@@ -57,3 +57,32 @@ The 101 samples include the initial state at time zero. Each row of
 `states` contains the two angles in radians followed by their angular
 velocities in radians per second. See the [physical model](model.md)
 for the angle convention and solver details.
+
+## Explore the first-turn map
+
+After installing the wheel, run the command for your platform.
+
+### Windows PowerShell
+
+```powershell
+.\.venv\Scripts\dp-vislab.exe map --show
+```
+
+### Linux
+
+```bash
+.venv/bin/dp-vislab map --show
+```
+
+The command simulates a 96 × 96 grid of initial angle pairs. Both arms start
+at rest. Each simulation runs for up to 10 seconds with a time step of 0.01
+seconds.
+
+Click a cell in the desktop window to animate its trajectory. Gray cells
+indicate that neither arm completed a full turn within the simulated interval.
+See the [first-turn definition](model.md#time-to-first-full-turn) for details.
+
+The command writes `first-turn-map.json` in the current directory. Omit
+`--show` to export the map without opening a window. Use `--output` to set the
+output path, or `--size`, `--dt`, and `--steps` to change the grid and
+simulation settings.

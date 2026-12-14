@@ -1,19 +1,31 @@
 # dp-vislab
 
-dp-vislab is a Python package for simulating and exploring double pendulum
-dynamics. It aims to support both individual trajectories and large maps of
-initial conditions, with a C++ numerical core and CUDA acceleration.
+dp-vislab is a Python package for simulating a double pendulum. Its C++ core
+uses a fixed-step fourth-order Runge–Kutta integrator. The package can simulate
+individual trajectories and map the time until either arm completes a full
+turn without reversing direction.
 
-The project is at an early stage. The first milestone is a CPU simulator for
-a single double pendulum, accessible from Python.
+## Run locally
 
+Install the package using the [quickstart](docs/quickstart.md). Then run the
+following command in your activated virtual environment.
 
-## Quick start
+```console
+dp-vislab map --show
+```
 
-Follow the [quickstart guide](docs/quickstart.md) to install a CPU wheel
-for CPython 3.13 and run your first double pendulum simulation.
+The command saves the map to `first-turn-map.json` and opens an interactive
+desktop window. Click a cell to animate the pendulum from the corresponding
+initial angles.
 
+## Web demo
+
+Open the [live demo](https://ppvgh.github.io/dp-vislab/) and click a cell to
+animate its trajectory. The browser loads a precomputed map and uses the same
+C++ simulator compiled to WebAssembly to compute the selected trajectory.
 
 ## Documentation
 
-- [Physical model and simulation](docs/model.md)
+- [Installation and examples](docs/quickstart.md)
+- [Physical model and first-turn definition](docs/model.md)
+- [Web build and deployment](web/README.md)

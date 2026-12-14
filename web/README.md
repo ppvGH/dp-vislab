@@ -1,32 +1,42 @@
-# React + TypeScript + Vite
+# dp-vislab web demo
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The [live demo](https://ppvgh.github.io/dp-vislab/) displays a precomputed
+first-turn map. When you select a cell, the browser computes its trajectory
+using the C++ simulator compiled to WebAssembly. GitHub Pages serves the
+demo as a static site.
 
-Currently, two official plugins are available:
+## Build and preview locally
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Use Node.js 24 and Emscripten SDK 7.0.5. Activate the SDK in the terminal you
+will use for the build and run `em++ --version` to check that the compiler
+is available. On Windows, make sure `python --version` works in the terminal
+before installing the SDK.
 
-## React Compiler
+From the repository root, run these commands.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```console
+npm --prefix web ci
+npm --prefix web run build
+npm --prefix web run preview -- --host 127.0.0.1 --port 4173 --strictPort
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Open the [local preview](http://127.0.0.1:4173/dp-vislab/). The build output
+is in `web/dist`.
+
+## Regenerate the map
+
+The site reads `web/public/first-turn-map.json`. With the current version of
+`dp-vislab` installed and your Python environment activated, run the following
+command from the repository root.
+
+```console
+dp-vislab map --output web/public/first-turn-map.json
+```
+
+Commit the updated JSON when publishing a new map.
+
+## Deploy to GitHub Pages
+
+In the repository's **Actions** tab, open **Deploy web demo**, select **Run
+workflow**, and choose `main`. The workflow builds the WebAssembly module and
+the site, then publishes `web/dist` to GitHub Pages.

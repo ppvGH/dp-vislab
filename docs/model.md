@@ -35,3 +35,20 @@ Invalid inputs raise `std::invalid_argument` in C++.
 The solver uses fourth-order Runge–Kutta (RK4) with a fixed time step.
 Check numerical convergence by reducing `dt` when interpreting a trajectory.
 
+
+
+## Time to first full turn
+
+A full turn occurs when either arm rotates through at least 2π radians in
+one direction. The detector uses each arm's unwrapped angle and measures its
+rotation from the initial sample or from its most recent reversal. A pause
+keeps the current reference angle. Either direction counts.
+
+The result is the time of the earliest sample at which either arm reaches
+2π. Its resolution is the integration time step `dt`. If neither arm
+completes a turn by `steps * dt`, the JSON stores `null` for that cell.
+
+The grid samples the centers of cells spanning `[-π, π)` on both angle axes.
+The initial angular velocities are zero. With zero-based indices,
+`first_full_turn_s[j][i]` corresponds to `theta1_rad[i]` and `theta2_rad[j]`.
+
