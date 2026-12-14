@@ -58,7 +58,7 @@ The 101 samples include the initial state at time zero. Each row of
 velocities in radians per second. See the [physical model](model.md)
 for the angle convention and solver details.
 
-## Explore the first-turn map
+## Explore the first-flip map
 
 After installing the wheel, run the command for your platform.
 
@@ -79,10 +79,24 @@ at rest. Each simulation runs for up to 10 seconds with a time step of 0.01
 seconds.
 
 Click a cell in the desktop window to animate its trajectory. Gray cells
-indicate that neither arm completed a full turn within the simulated interval.
-See the [first-turn definition](model.md#time-to-first-full-turn) for details.
+indicate that neither arm completed a flip within the simulated interval.
+See the [first-flip definition](model.md#time-to-first-flip) for details.
 
 The command writes `first-turn-map.json` in the current directory. Omit
 `--show` to export the map without opening a window. Use `--output` to set the
 output path, or `--size`, `--dt`, and `--steps` to change the grid and
 simulation settings.
+
+
+## Run the Python tests
+
+From the repository root, activate an environment with `dp-vislab` installed
+from the same revision and run the test suite.
+
+```console
+python -m unittest discover -s tests -p test_api.py -v
+```
+
+The first-flip regression checks two initial conditions on the default
+96 × 96 grid. It verifies that a flip is detected for each condition
+and that its reported time is within one integration step of the expected time.

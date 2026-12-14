@@ -165,25 +165,25 @@ export default function App() {
       <h1>dp-vislab</h1>
       <div className="panels">
         <section>
-          <h2>Time to first full turn</h2>
+          <h2>Time to first flip</h2>
           <canvas
             ref={mapCanvas}
             className="map"
             width={map.theta1_rad.length}
             height={map.theta2_rad.length}
             onClick={selectCell}
-            aria-label="First-turn map. Click a cell to simulate its pendulum."
+            aria-label="First-flip map. Click a cell to simulate its pendulum."
           />
           <p>Initial θ₁ → · Initial θ₂ ↑ (rad)</p>
           <div className="legend"><span>0 s</span><span className="scale" /><span>{horizon} s</span></div>
-          <p><span className="empty" /> No full turn by {horizon} s</p>
+          <p><span className="empty" /> No flip by {horizon} s</p>
         </section>
         <section>
           <h2>Selected pendulum</h2>
           <canvas ref={pendulumCanvas} width={480} height={480} aria-label="Double pendulum animation" />
           {cell
             ? <p>θ₁ {map.theta1_rad[cell.col].toFixed(3)} rad · θ₂ {map.theta2_rad[cell.row].toFixed(3)} rad
-                {turnTime !== null && " · first turn in " + turnTime.toFixed(2) + " s"}
+                {turnTime !== null && " · first flip in " + turnTime.toFixed(2) + " s"}
               </p>
             : <p>Click a cell to animate its pendulum.</p>}
           {cell && !trajectory && !error && <p role="status">Computing trajectory…</p>}

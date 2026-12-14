@@ -37,9 +37,9 @@ Check numerical convergence by reducing `dt` when interpreting a trajectory.
 
 
 
-## Time to first full turn
+## Time to first flip
 
-A full turn occurs when either arm rotates through at least 2π radians in
+A flip occurs when either arm rotates through at least 2π radians in
 one direction. The detector uses each arm's unwrapped angle and measures its
 rotation from the initial sample or from its most recent reversal. A pause
 keeps the current reference angle. Either direction counts.

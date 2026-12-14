@@ -1,7 +1,7 @@
 # dp-vislab web demo
 
 The [live demo](https://ppvgh.github.io/dp-vislab/) displays a precomputed
-first-turn map. When you select a cell, the browser computes its trajectory
+first-flip map. When you select a cell, the browser computes its trajectory
 using the C++ simulator compiled to WebAssembly. GitHub Pages serves the
 demo as a static site.
 

@@ -2,8 +2,7 @@
 
 dp-vislab is a Python package for simulating a double pendulum. Its C++ core
 uses a fixed-step fourth-order Runge–Kutta integrator. The package can simulate
-individual trajectories and map the time until either arm completes a full
-turn without reversing direction.
+individual trajectories and map the time until either arm completes a flip without reversing direction.
 
 ## Run locally
 
@@ -27,5 +26,5 @@ C++ simulator compiled to WebAssembly to compute the selected trajectory.
 ## Documentation
 
 - [Installation and examples](docs/quickstart.md)
-- [Physical model and first-turn definition](docs/model.md)
+- [Physical model and first-flip definition](docs/model.md)
 - [Web build and deployment](web/README.md)

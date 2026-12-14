@@ -23,6 +23,27 @@ if(BUILD_PY)
     )
 endif()
 
+option(DP_VISLAB_ENABLE_CUDA "Build the optional CUDA map backend" OFF)
+
+if(BUILD_PY AND DP_VISLAB_ENABLE_CUDA)
+    enable_language(CUDA)
+    pybind11_add_module(_cuda NO_EXTRAS
+        src/cpp/cuda_bindings.cpp
+        src/cpp/cuda_map.cu
+    )
+    target_link_libraries(_cuda PRIVATE pendulum_core)
+    target_compile_options(_cuda PRIVATE $<$<COMPILE_LANGUAGE:CUDA>:--fmad=false>)
+    set_target_properties(_cuda PROPERTIES
+        CUDA_STANDARD 17
+        CUDA_STANDARD_REQUIRED YES
+        CUDA_RUNTIME_LIBRARY Static
+    )
+    install(TARGETS _cuda
+        LIBRARY DESTINATION dp_vislab
+        RUNTIME DESTINATION dp_vislab
+    )
+endif()
+
 # Testing
 include(CTest)
 option(DP_VISLAB_ENABLE_COVERAGE "Enable GCC coverage for the native tests" OFF)

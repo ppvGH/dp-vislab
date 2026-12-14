@@ -1,14 +1,16 @@
 """Desktop plots for dp-vislab."""
 
+from concurrent.futures import ThreadPoolExecutor
 from time import monotonic
 
 import numpy as np
 
 from ._core import simulate
+from .maps import map_turn_times
 
 
-def show_first_turn_map(result: dict) -> None:
-    """Open the desktop map and animate a selected initial condition."""
+def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
+    """Display a finished map or reveal first flips as simulated time advances."""
     from matplotlib import colormaps
     from matplotlib import pyplot as plt
     from matplotlib.backend_bases import MouseButton
@@ -16,12 +18,15 @@ def show_first_turn_map(result: dict) -> None:
 
     theta1_grid = np.asarray(result["theta1_rad"])
     theta2_grid = np.asarray(result["theta2_rad"])
-    times = np.ma.masked_invalid(
-        np.asarray(result["first_full_turn_s"], dtype=float)
-    )
+    if frames is None:
+        times = np.asarray(result["first_full_turn_s"], dtype=float)
+        times[np.isnan(times)] = -1
+    else:
+        times = np.full((theta2_grid.size, theta1_grid.size), np.nan)
     dt, steps = result["dt_s"], result["steps"]
     horizon = dt * steps
     no_turn_color = "#dfe4ec"
+    pending_color = "#ffffff"
 
     fig, (map_ax, pendulum_ax) = plt.subplots(
         1, 2, figsize=(12, 6), layout="constrained"
@@ -31,19 +36,22 @@ def show_first_turn_map(result: dict) -> None:
         origin="lower",
         extent=(-np.pi, np.pi, -np.pi, np.pi),
         interpolation="nearest",
-        cmap=colormaps["viridis_r"].with_extremes(bad=no_turn_color),
+        cmap=colormaps["viridis_r"].with_extremes(bad=pending_color, under=no_turn_color),
         vmin=0,
         vmax=horizon if horizon > 0 else 1,
     )
     map_ax.set(
-        title="Time to first full turn",
+        title="Time to first flip",
         xlabel=r"Initial angle $\theta_1$ (rad)",
         ylabel=r"Initial angle $\theta_2$ (rad)",
     )
     if horizon > 0:
         fig.colorbar(image, ax=map_ax, label="Time (s)")
+    legend = [Patch(color=no_turn_color, label=f"No flip by {horizon:g} s")]
+    if frames is not None:
+        legend.append(Patch(facecolor=pending_color, edgecolor="#a0aab8", label="Pending"))
     map_ax.legend(
-        handles=[Patch(color=no_turn_color, label=f"No full turn by {horizon:g} s")],
+        handles=legend,
         loc="upper center", bbox_to_anchor=(0.5, -0.10), frameon=False,
     )
     marker, = map_ax.plot(
@@ -85,6 +93,8 @@ def show_first_turn_map(result: dict) -> None:
 
         col = np.abs(theta1_grid - event.xdata).argmin()
         row = np.abs(theta2_grid - event.ydata).argmin()
+        if np.isnan(times[row, col]):
+            return
         theta1, theta2 = theta1_grid[col], theta2_grid[row]
         omega1, omega2 = result["initial_angular_velocities_rad_per_s"]
 
@@ -106,4 +116,48 @@ def show_first_turn_map(result: dict) -> None:
     timer.add_callback(draw_frame)
     fig.canvas.mpl_connect("button_press_event", select_cell)
     fig.canvas.mpl_connect("close_event", lambda event: timer.stop())
-    plt.show(block=True)
+    if frames is None:
+        plt.show(block=True)
+        return
+
+    failure = None
+    status = fig.suptitle(f"Simulated time 0 / {horizon:g} s")
+    progress_timer = fig.canvas.new_timer(interval=20)
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending = worker.submit(next, frames)
+
+        def display_ready_rows():
+            nonlocal pending, failure
+            if not pending.done():
+                return
+
+            try:
+                step, samples = pending.result()
+                finished = step == steps
+                times[:] = np.where(samples >= 0, samples * dt, -1 if finished else np.nan)
+                image.set_data(times)
+                status.set_text(f"Simulated time {step * dt:.2f} / {horizon:g} s")
+                if finished:
+                    progress_timer.stop()
+                    if on_complete is not None:
+                        on_complete({**result, "first_full_turn_s": map_turn_times(samples, dt)})
+                else:
+                    pending = worker.submit(next, frames)
+                fig.canvas.draw_idle()
+            except Exception as exc:
+                failure = exc
+                progress_timer.stop()
+                plt.close(fig)
+
+        progress_timer.add_callback(display_ready_rows)
+        progress_timer.start()
+        try:
+            plt.show(block=True)
+        finally:
+            progress_timer.stop()
+            pending.cancel()
+
+    frames.close()
+    if failure is not None:
+        raise failure

@@ -1,4 +1,4 @@
-#include "pendulum/simulation.hpp"
+#include "map_bindings.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -7,8 +7,38 @@
 
 namespace py = pybind11;
 
+namespace {
+
+class CpuMap {
+public:
+    CpuMap(int size, int first_row, int rows, double dt) : dt_(dt)
+    {
+        const double spacing = 2.0 * pendulum::pi / size;
+        cells_.reserve(static_cast<std::size_t>(size) * rows);
+        for (int row = first_row; row < first_row + rows; ++row)
+            for (int column = 0; column < size; ++column)
+                cells_.push_back(pendulum::MapCell::at(row, column, spacing));
+    }
+
+    void advance(int from, int to, int* output)
+    {
+        for (auto& cell : cells_) {
+            cell.advance(from, to, dt_);
+            *output++ = cell.sample;
+        }
+    }
+
+private:
+    std::vector<pendulum::MapCell> cells_;
+    double dt_;
+};
+
+} // namespace
+
 PYBIND11_MODULE(_core, module)
 {
+    pendulum::bind_map_progress<CpuMap>(module);
+
     module.def(
         "simulate",
         [](const pendulum::State<double>& initial, double dt, int steps) {

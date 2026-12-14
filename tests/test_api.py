@@ -6,6 +6,8 @@ import numpy as np
 
 from dp_vislab import simulate
 
+from dp_vislab.maps import first_turn_map
+
 
 class SimulateTests(unittest.TestCase):
     def test_times_match_the_requested_step(self):
@@ -72,3 +74,16 @@ class SimulateTests(unittest.TestCase):
         potential = -9.81 * (2 * np.cos(theta1) + np.cos(theta2))
         energy = kinetic + potential
         self.assertLess(float(np.max(np.abs(energy - energy[0]))), 1e-8)
+
+class FirstTurnMapTests(unittest.TestCase):
+    def test_detects_the_first_full_turn_after_a_reversal(self):
+        """Catch missed or late flips after a reversal on either arm."""
+        dt = 0.01
+        result = first_turn_map(size=96, dt=dt, steps=1000)
+        turn_times = result["first_full_turn_s"]
+
+        for row, column, expected in ((14, 63, 5.99), (88, 94, 3.86)):
+            with self.subTest(row=row, column=column):
+                actual = turn_times[row][column]
+                self.assertIsNotNone(actual, "An arm completes a flip within 10 seconds")
+                self.assertAlmostEqual(actual, expected, delta=dt)
