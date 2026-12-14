@@ -1,0 +1,59 @@
+# Quickstart
+
+## Install a CPU wheel
+
+Use 64-bit CPython 3.13 on Windows or Linux x86-64. Open the latest
+successful run of the [CI workflow](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml).
+Under **Artifacts**, download `wheel-cp313-windows-2025` or
+`wheel-cp313-ubuntu-24.04` for your platform. Extract the `.whl` file into
+your working directory.
+
+Run the commands for your platform from that directory. If the downloaded
+wheel has a different filename, use its actual name in the install command.
+
+### Windows PowerShell
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .\dp_vislab-0.1.0-cp313-cp313-win_amd64.whl
+```
+
+### Linux
+
+```bash
+python3.13 -m venv .venv
+.venv/bin/python -m pip install ./dp_vislab-0.1.0-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl
+```
+
+## Simulate a trajectory
+
+Save this example as `simulate_once.py` in the same directory.
+
+```python
+from dp_vislab import simulate
+
+initial = (0.2, 0.0, 0.0, 0.0)
+times, states = simulate(initial, dt=0.001, steps=100)
+
+print(f"Time array shape {times.shape}")
+print(f"State array shape {states.shape}")
+print(f"Final time {times[-1]:.3f} s")
+print(f"First arm angle {states[0, 0]:.3f} -> {states[-1, 0]:.3f} rad")
+```
+
+On Windows, run `.\.venv\Scripts\python.exe simulate_once.py`.
+On Linux, run `.venv/bin/python simulate_once.py`.
+
+Expected output, rounded as shown:
+
+```text
+Time array shape (101,)
+State array shape (101, 4)
+Final time 0.100 s
+First arm angle 0.200 -> 0.182 rad
+```
+
+The 101 samples include the initial state at time zero. Each row of
+`states` contains the two angles in radians followed by their angular
+velocities in radians per second. See the [physical model](model.md)
+for the angle convention and solver details.
