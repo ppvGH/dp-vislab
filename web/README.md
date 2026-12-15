@@ -11,7 +11,8 @@ the end turn gray. Map generation stops integrating each cell at its first
 flip. Click a colored cell during generation or any cell on a finished map
 to animate that pendulum through the full simulated interval. The pendulum
 changes from blue to orange when it first flips. Select **Saved map** to
-switch back.
+switch back. **Stop generation** keeps the recorded flips visible and marks
+the remaining cells as pending. Start a new run to discard that map.
 
 WebGPU uses the same fixed-step RK4 model and flip definition as the saved
 map. The shader and live trajectories use float32. [WGSL floating-point
@@ -27,6 +28,19 @@ trajectories are available without WebGPU.
 The purple-to-yellow legend shows first-flip time. The color scale gives
 more space to early flips, where many of the crossings occur. Gray means
 no flip by the selected horizon.
+
+## Compare pendulums
+
+Click a map cell to play one pendulum, or drag a rectangle in **Select**
+mode. Choose up to nine pendulums using the **Pendulums** menu before
+dragging. The demo samples distinct displayed cells across the region.
+The animations share one clock, with **Pause** and **Restart** controls.
+Each card shows its initial angles and the time of its first flip.
+
+Use **Zoom in**, **Zoom out**, and **Reset zoom** to change the view.
+When zoomed in, switch to **Pan** and drag the map or focus it and use the
+arrow keys. On saved maps, panning can open a neighboring tile at the
+current level.
 
 ## Choose a GPU on Windows
 
@@ -73,7 +87,7 @@ in a WebGPU-capable browser. The page reports `PASS` when the browser
 advances the grid progressively, detects known upward crossings, and
 reproduces each flip in the selected trajectory while continuing to the
 end of the simulation. The test also exercises all three time steps and
-both saved tile sample widths. It only needs npm
+both saved tile sample widths, region sampling, and pan bounds. It only needs npm
 dependencies and WebGPU. It can run before building WebAssembly.
 
 ## Generate and explore the saved high-resolution map

@@ -1,20 +1,81 @@
-:root { font: 16px system-ui, sans-serif; color: #17263d; background: #f7f9fc; }
+:root {
+  font: 16px system-ui, sans-serif;
+  color: #17263d;
+  background: #edf2f8;
+  --line: #cbd6e5;
+  --panel: #fff;
+  --primary: #1d4ed8;
+  --quiet: #46576f;
+}
 body { margin: 0; }
-main { max-width: 1020px; margin: 32px auto; padding: 0 20px; }
-h1 { margin: 0 0 24px; }
-h2 { font-size: 1.15rem; }
-.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
-canvas { display: block; width: 100%; height: auto; background: #fff; outline: 1px solid #d5deeb; }
-.map { cursor: crosshair; image-rendering: pixelated; }
+main { max-width: 1260px; margin: 0 auto; padding: 28px clamp(12px, 3vw, 36px) 40px; }
+h1 { margin: 0 0 20px; font-size: clamp(1.7rem, 4vw, 2.4rem); }
+h2 { font-size: 1.16rem; margin: 0 0 16px; }
+p { margin: 10px 0; }
+.panels {
+  display: grid;
+  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.panels > section {
+  min-width: 0;
+  padding: clamp(12px, 2vw, 20px);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+}
+.map-controls, .map-toolbar, .playback-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.map-controls label, .map-toolbar label { font-size: 0.88rem; font-weight: 600; }
+button, select {
+  font: inherit;
+  color: inherit;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  padding: 5px 8px;
+  border-radius: 6px;
+}
+button { cursor: pointer; }
+button:hover:not(:disabled) { background: #e8effb; }
+button:disabled, select:disabled { opacity: 0.5; cursor: default; }
+button.primary, button[aria-pressed="true"] { background: var(--primary); color: #fff; border-color: var(--primary); }
+button.primary:hover:not(:disabled), button[aria-pressed="true"]:hover:not(:disabled) { background: #1e40af; }
+button.stop { color: #9a3412; border-color: #b45309; }
+button:focus-visible, select:focus-visible, canvas:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+.time-control { display: flex; align-items: center; gap: 6px; }
+.map-toolbar { border-top: 1px solid var(--line); padding-top: 12px; }
+canvas { display: block; width: 100%; height: auto; background: #fff; }
+.map-frame { position: relative; border: 1px solid var(--line); }
+.map { cursor: crosshair; image-rendering: pixelated; touch-action: none; }
+.map.pan { cursor: grab; }
+.map.pan:active { cursor: grabbing; }
+.region-box {
+  position: absolute;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 2px solid #fff;
+  box-shadow: inset 0 0 0 1px #17263d, 0 0 0 1px #17263d;
+  background: #ffffff19;
+}
+.map-hint { color: var(--quiet); font-size: 0.85rem; }
 .legend { width: 100%; max-width: 380px; }
-.scale { height: 12px; }
+.scale { height: 12px; border-radius: 3px; }
 .ticks { position: relative; display: flex; justify-content: space-between; font-size: 0.8rem; margin-top: 4px; }
 .ticks span:nth-child(2) { position: absolute; left: 25%; transform: translateX(-50%); }
 .ticks span:nth-child(3) { position: absolute; left: 50%; transform: translateX(-50%); }
 .ticks span:nth-child(4) { position: absolute; left: 75%; transform: translateX(-50%); }
 .empty { display: inline-block; width: 12px; height: 12px; background: #dfe4ec; }
-@media (max-width: 720px) { .panels { grid-template-columns: 1fr; } }
-.map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
-.map-controls button, .map-controls select { font: inherit; }
 .empty.pending { background: #fff; outline: 1px solid #d5deeb; }
-.time-control { display: flex; align-items: center; gap: 6px; }
+.playback-clock { color: var(--quiet); font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+.pendulum-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr)); gap: 8px; }
+.pendulum-grid.single { max-width: 390px; }
+.pendulum-card { margin: 0; min-width: 0; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.pendulum-card figcaption { background: #f3f6fb; padding: 7px; color: var(--quiet); font-size: 0.79rem; }
+.pendulum-card figcaption span { display: block; margin-top: 3px; color: #17263d; font-weight: 600; }
+@media (max-width: 800px) { .panels { grid-template-columns: 1fr; } }

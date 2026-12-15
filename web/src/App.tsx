@@ -1,6 +1,11 @@
-import { COLOR_SCALE, MIN_WINDOW, flipColors, mapPixel, sampledIndex, zoomWindow, type Cell, type MapWindow } from "./map-view";
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from "react";
-import { simulateTrajectory, type Precision, type State, type Trajectory } from "./trajectory";
+import {
+  COLOR_SCALE, MIN_WINDOW, boxPosition, cellBounds, flipColors,
+  mapPixel, panWindow, sampledIndex, sampleRegion, zoomWindow,
+  type Cell, type CellBounds, type MapWindow,
+} from "./map-view";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { simulateTrajectory, type Precision } from "./trajectory";
+import { PendulumComparison, type PendulumTrack } from "./PendulumComparison";
 import { generateGpuMap, gpuSupport, previewSize, simulateGpuTrajectory, WEBGPU_PRECISION, type GpuMapFrame, type GpuSupport } from "./webgpu";
 import { FLIP_CRITERION, readManifest, readTile, tileCell, type SavedTile, type TileAddress } from "./saved-tiles";
 
@@ -24,6 +29,9 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 const TIME_STEPS = [0.1, 0.01, 0.001] as const;
+const PENDULUM_COUNTS = [2, 4, 6, 9] as const;
+
+type Gesture = { id: number; pixel: Cell; x: number; y: number; mode: "select" | "pan" };
 
 type GpuMap = {
   size: number;
@@ -92,39 +100,6 @@ function angleAt(index: number, size: number, precision: Precision): number {
   return Math.fround(-pi + Math.fround((index + 0.5) * spacing));
 }
 
-function drawPendulum(canvas: HTMLCanvasElement, state: State, time: number, flipped: boolean, timeDigits: number) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-
-  const [theta1, theta2] = state;
-  const x = canvas.width / 2;
-  const y = canvas.height / 2;
-  const length = canvas.width * 0.21;
-  const x1 = x + length * Math.sin(theta1);
-  const y1 = y + length * Math.cos(theta1);
-  const x2 = x1 + length * Math.sin(theta2);
-  const y2 = y1 + length * Math.cos(theta2);
-
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = flipped ? "#c2410c" : "#17263d";
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-
-  ctx.fillStyle = flipped ? "#c2410c" : "#2563eb";
-  for (const [px, py] of [[x1, y1], [x2, y2]]) {
-    ctx.beginPath();
-    ctx.arc(px, py, 7, 0, 2 * Math.PI);
-    ctx.fill();
-  }
-  ctx.fillStyle = "#17263d";
-  ctx.font = "16px system-ui";
-  ctx.fillText("t = " + time.toFixed(timeDigits) + " s", 16, 28);
-}
-
 export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
@@ -137,10 +112,16 @@ export default function App() {
   const [loadingTile, setLoadingTile] = useState(false);
   const [cell, setCell] = useState<Cell | null>(null);
   const [window, setWindow] = useState<MapWindow | null>(null);
-  const [trajectory, setTrajectory] = useState<Trajectory | null>(null);
+  const [comparison, setComparison] = useState<{ id: number; tracks: PendulumTrack[] } | null>(null);
+  const [computing, setComputing] = useState(false);
+  const [regionCount, setRegionCount] = useState(6);
+  const [dragMode, setDragMode] = useState<"select" | "pan">("select");
+  const [box, setBox] = useState<CellBounds | null>(null);
+  const [draftBox, setDraftBox] = useState<CellBounds | null>(null);
   const [error, setError] = useState("");
   const mapCanvas = useRef<HTMLCanvasElement>(null);
-  const pendulumCanvas = useRef<HTMLCanvasElement>(null);
+  const gesture = useRef<Gesture | null>(null);
+  const comparisonId = useRef(0);
   const trajectoryRequest = useRef<AbortController | null>(null);
   const gpuRequest = useRef<AbortController | null>(null);
   const tileRequest = useRef<AbortController | null>(null);
@@ -211,43 +192,26 @@ export default function App() {
       if (samples) return samples[sampledIndex(point, size, sourceSize)];
       const time = map.first_flip_s[point.row][point.col];
       return time === null ? 0 : Math.round(time / dt);
-    }, steps, pending, cell);
-  }, [map, samples, size, sourceSize, row, col, viewSize, colors, steps, dt, pending, cell]);
-
-  useEffect(() => {
-    const canvas = pendulumCanvas.current;
-    if (!canvas) return;
-    if (!trajectory) {
-      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
-      return;
-    }
-
-    const { times, states, firstFlipSample } = trajectory;
-    const start = performance.now();
-    let sample = 0;
-    let frame = requestAnimationFrame(animate);
-
-    function animate(now: number) {
-      const elapsed = (now - start) / 1000;
-      while (sample + 1 < times.length && times[sample + 1] <= elapsed) sample++;
-      const flipped = firstFlipSample > 0 && sample >= firstFlipSample;
-      drawPendulum(canvas as HTMLCanvasElement, states[sample], times[sample], flipped, timeDigits);
-      if (sample < times.length - 1) frame = requestAnimationFrame(animate);
-    }
-
-    return () => cancelAnimationFrame(frame);
-  }, [trajectory, timeDigits]);
+    }, steps, pending, box ? null : cell);
+  }, [map, samples, size, sourceSize, row, col, viewSize, colors, steps, dt, pending, cell, box]);
 
   function clearSelection() {
     trajectoryRequest.current?.abort();
     setCell(null);
-    setTrajectory(null);
+    setBox(null);
+    setDraftBox(null);
+    setComparison(null);
+    setComputing(false);
     setError("");
   }
 
-  function showSavedMap() {
+  function stopGeneration() {
     gpuRequest.current?.abort();
     setRunning(false);
+  }
+
+  function showSavedMap() {
+    stopGeneration();
     setGpuMap(null);
     setWindow(null);
     clearSelection();
@@ -314,9 +278,10 @@ export default function App() {
   const view = { row, col, size: viewSize };
 
   function zoomIn() {
+    if (running || loadingTile || viewSize <= MIN_WINDOW) return;
     if (tile && tile.address.level < tile.manifest.size) {
       const { address, manifest } = tile;
-      const point = cell ?? { row: Math.floor(viewSize / 2), col: Math.floor(viewSize / 2) };
+      const point = cell ?? { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
       void changeTile({
         level: address.level * 2,
         row: 2 * address.row + Math.floor(2 * point.row / manifest.tile_size),
@@ -328,9 +293,10 @@ export default function App() {
   }
 
   function zoomOut() {
+    if (running || loadingTile) return;
     if (window) {
       setWindow(viewSize * 2 >= size ? null : zoomWindow(view, size, null, true));
-    } else if (tile) {
+    } else if (tile && tile.address.level > tile.manifest.tile_size) {
       const { address } = tile;
       void changeTile({ level: address.level / 2, row: Math.floor(address.row / 2), col: Math.floor(address.col / 2) });
     }
@@ -355,33 +321,125 @@ export default function App() {
     return [map!.theta1_rad[col], map!.theta2_rad[row]];
   }
 
-  function selectCell(event: MouseEvent<HTMLCanvasElement>) {
-    if (!map || loadingTile) return;
-    const rect = event.currentTarget.getBoundingClientRect();
-    const x = Math.min(pixels - 1, Math.max(0, Math.floor((event.clientX - rect.left) / rect.width * pixels)));
-    const fromTop = Math.min(pixels - 1, Math.max(0, Math.floor((event.clientY - rect.top) / rect.height * pixels)));
-    const selected = mapPixel(view, pixels, pixels - 1 - fromTop, x);
-    if (pending && samples && !samples[sampledIndex(selected, size, sourceSize)]) return;
-    setCell(selected);
-    setTrajectory(null);
-    setError("");
+  function animateCells(points: Cell[], bounds: CellBounds | null = null) {
+    if (!map || !points.length) return;
+    if (running && !bounds && pending && samples
+      && !samples[sampledIndex(points[0], size, sourceSize)]) return;
+    clearSelection();
+    setCell(bounds ? {
+      row: Math.floor((bounds.minRow + bounds.maxRow) / 2),
+      col: Math.floor((bounds.minCol + bounds.maxCol) / 2),
+    } : points[0]);
+    setBox(bounds);
+    setComputing(true);
 
-    trajectoryRequest.current?.abort();
     const request = new AbortController();
     trajectoryRequest.current = request;
-
-    const [omega1, omega2] = map.initial_angular_velocities_rad_per_s;
-    const result = gpuMap
-      ? simulateGpuTrajectory(gpuMap.size, selected.row, selected.col, dt, steps, request.signal)
-      : simulateTrajectory(
-        [...anglesAt(selected), ...(tile ? [0, 0] as const : [omega1, omega2] as const)],
-        dt, steps, request.signal, precision,
-      );
-    result.then((value) => {
-      if (!request.signal.aborted) setTrajectory(value);
+    const omega = tile ? [0, 0] as const : map.initial_angular_velocities_rad_per_s;
+    const tracks = points.map(async (point): Promise<PendulumTrack> => {
+      const angles = anglesAt(point);
+      const trajectory = gpuMap
+        ? await simulateGpuTrajectory(size, point.row, point.col, dt, steps, request.signal)
+        : await simulateTrajectory([...angles, ...omega], dt, steps, request.signal, precision);
+      return { angles, trajectory };
+    });
+    Promise.all(tracks).then((values) => {
+      if (!request.signal.aborted) {
+        setComparison({ id: ++comparisonId.current, tracks: values });
+      }
     }).catch((reason) => {
       if (!request.signal.aborted) setError(String(reason));
+    }).finally(() => {
+      if (!request.signal.aborted) setComputing(false);
     });
+  }
+
+  function pixelAt(event: PointerEvent<HTMLCanvasElement>): Cell {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const pixel = (offset: number, length: number) => Math.min(pixels - 1,
+      Math.max(0, Math.floor(offset / length * pixels)));
+    return {
+      col: pixel(event.clientX - rect.left, rect.width),
+      row: pixels - 1 - pixel(event.clientY - rect.top, rect.height),
+    };
+  }
+
+  function worldCell(pixel: Cell): Cell {
+    return mapPixel(view, pixels, pixel.row, pixel.col);
+  }
+
+  function panMap(rows: number, cols: number) {
+    if (running || loadingTile) return;
+    if (window) {
+      setWindow(panWindow(view, size, rows, cols));
+    } else if (tile && tile.address.level > tile.manifest.tile_size) {
+      const { address, manifest } = tile;
+      const limit = address.level / manifest.tile_size - 1;
+      const move = (value: number, delta: number) => Math.min(limit, Math.max(0, value + Math.sign(delta)));
+      const next = { level: address.level, row: move(address.row, rows), col: move(address.col, cols) };
+      if (next.row !== address.row || next.col !== address.col) void changeTile(next);
+    }
+  }
+
+  function beginGesture(event: PointerEvent<HTMLCanvasElement>) {
+    if (event.button !== 0 || !event.isPrimary || loadingTile || !pixels) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    gesture.current = {
+      id: event.pointerId, pixel: pixelAt(event), x: event.clientX, y: event.clientY,
+      mode: canPan && !running ? dragMode : "select",
+    };
+  }
+
+  function updateGesture(event: PointerEvent<HTMLCanvasElement>) {
+    const start = gesture.current;
+    if (!start || start.id !== event.pointerId || start.mode !== "select") return;
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
+    setDraftBox(cellBounds(worldCell(start.pixel), worldCell(pixelAt(event))));
+  }
+
+  function endGesture(event: PointerEvent<HTMLCanvasElement>) {
+    const start = gesture.current;
+    if (!start || start.id !== event.pointerId) return;
+    gesture.current = null;
+    setDraftBox(null);
+    const dx = event.clientX - start.x;
+    const dy = event.clientY - start.y;
+    if (Math.hypot(dx, dy) < 4) {
+      if (start.mode === "select") animateCells([worldCell(pixelAt(event))]);
+      return;
+    }
+    if (start.mode === "pan") {
+      const rect = event.currentTarget.getBoundingClientRect();
+      panMap(Math.round(dy * viewSize / rect.height), Math.round(-dx * viewSize / rect.width));
+      return;
+    }
+    const finish = pixelAt(event);
+    const points = sampleRegion(cellBounds(start.pixel, finish), regionCount).map(worldCell);
+    animateCells(points, cellBounds(worldCell(start.pixel), worldCell(finish)));
+  }
+
+  function cancelGesture() {
+    gesture.current = null;
+    setDraftBox(null);
+  }
+
+  function mapKey(event: KeyboardEvent<HTMLCanvasElement>) {
+    const jump = Math.max(1, Math.floor(viewSize / 4));
+    const actions: Record<string, () => void> = {
+      ArrowUp: () => panMap(jump, 0),
+      ArrowDown: () => panMap(-jump, 0),
+      ArrowLeft: () => panMap(0, -jump),
+      ArrowRight: () => panMap(0, jump),
+      "+": zoomIn,
+      "=": zoomIn,
+      "-": zoomOut,
+      Home: resetZoom,
+      Enter: () => animateCells([worldCell({ row: Math.floor(pixels / 2), col: Math.floor(pixels / 2) })]),
+    };
+    const action = actions[event.key];
+    if (!action) return;
+    event.preventDefault();
+    action();
   }
 
   function changeDuration(value: number) {
@@ -393,19 +451,13 @@ export default function App() {
     return <main><p role={error ? "alert" : "status"}>{error || "Loading map…"}</p></main>;
   }
 
-  const sample = cell && samples ? samples[sampledIndex(cell, size, sourceSize)] : undefined;
-  const time = sample === undefined
-    ? cell ? map.first_flip_s[cell.row][cell.col] : null
-    : sample ? sample * dt : null;
-  const shownTime = trajectory
-    ? trajectory.firstFlipSample > 0 ? trajectory.times[trajectory.firstFlipSample] : null
-    : time;
-  const flipTime = shownTime !== null && shownTime <= steps * dt + Number.EPSILON ? shownTime : null;
-  const angles = cell && anglesAt(cell);
   const savedSelected = gridSize === 8192;
   const canGenerate = !savedSelected && gridSize <= gridLimit;
   const remaining = gpuMap?.remaining;
   const adapter = gpuMap?.frame.adapterName ?? gpu?.adapterName;
+  const region = draftBox ?? box;
+  const regionStyle = region ? boxPosition(region, view) : null;
+  const canPan = Boolean(window || (tile && tile.address.level > tile.manifest.tile_size));
 
   return (
     <main>
@@ -435,27 +487,51 @@ export default function App() {
               Duration <input type="range" min="10" max="70" step="1" value={duration} disabled={running}
                 onChange={(event) => changeDuration(Number(event.target.value))} /> {duration} s
             </label>
-            <button type="button" disabled={running || loadingTile || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
+            <button type="button" className="primary" disabled={running || loadingTile || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
+            {running && <button type="button" className="stop" onClick={stopGeneration}>Stop generation</button>}
             {gpuMap && <button type="button" onClick={showSavedMap}>Saved map</button>}
+          </div>
+          <div className="map-toolbar" role="group" aria-label="Map controls">
+            <button type="button" aria-pressed={dragMode === "select" || !canPan} onClick={() => setDragMode("select")}>Select</button>
+            <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running || loadingTile}>Pan</button>
+            <label>
+              Pendulums{" "}
+              <select value={regionCount} onChange={(event) => setRegionCount(Number(event.target.value))}>
+                {PENDULUM_COUNTS.map((count) => <option key={count}>{count}</option>)}
+              </select>
+            </label>
             <button type="button" disabled={running || loadingTile || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
-            <button type="button" disabled={running || loadingTile || !(window || (tile && tile.address.level > tile.manifest.tile_size))} onClick={zoomOut}>Zoom out</button>
-            <button type="button" disabled={running || loadingTile || !(window || (tile && tile.address.level > tile.manifest.tile_size))} onClick={resetZoom}>Reset zoom</button>
+            <button type="button" disabled={running || loadingTile || !canPan} onClick={zoomOut}>Zoom out</button>
+            <button type="button" disabled={running || loadingTile || !canPan} onClick={resetZoom}>Reset zoom</button>
           </div>
           <p>WebGPU · {WEBGPU_PRECISION} · {adapter ?? (gpu ? "Unavailable" : "Detecting adapter…")}</p>
           <p>{gpuMap ? "Live map" : "Saved map"} · {precision} · Δt {dt} s</p>
           {gpuMap && <p>Simulated time {(gpuMap.frame.step * dt).toFixed(timeDigits)} / {horizon} s</p>}
-          {remaining != null && pending && <p>Estimated remaining time {formatEta(remaining)}</p>}
+          {remaining != null && running && pending && <p>Estimated remaining time {formatEta(remaining)}</p>}
           {tile && <p>Saved {tile.manifest.size} × {tile.manifest.size} map · Zoom level {tile.address.level} · {horizon} s</p>}
           {savedSelected && !tile && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
           {!savedSelected && gridLimit > 0 && !canGenerate && <p>This grid exceeds the WebGPU device's storage limit.</p>}
-          <canvas
-            ref={mapCanvas}
-            className="map"
-            width={pixels}
-            height={pixels}
-            onClick={selectCell}
-            aria-label="First-flip map. Click a cell to simulate its pendulum."
-          />
+          <div className="map-frame">
+            <canvas
+              ref={mapCanvas}
+              className={"map " + (dragMode === "pan" && canPan ? "pan" : "")}
+              width={pixels}
+              height={pixels}
+              tabIndex={0}
+              onPointerDown={beginGesture}
+              onPointerMove={updateGesture}
+              onPointerUp={endGesture}
+              onPointerCancel={cancelGesture}
+              onLostPointerCapture={cancelGesture}
+              onKeyDown={mapKey}
+              aria-label="First-flip map"
+              aria-describedby="map-instructions"
+            />
+            {regionStyle && <div className="region-box" style={regionStyle} />}
+          </div>
+          <p id="map-instructions" className="map-hint">
+            Click a cell or drag a region to compare. Use Pan or the arrow keys to navigate a zoomed map.
+          </p>
           <p>Initial θ₁ → · Initial θ₂ ↑ (rad)</p>
           <div className="legend">
             <div className="scale" style={{ background: COLOR_SCALE }} />
@@ -466,18 +542,14 @@ export default function App() {
             </div>
           </div>
           {pending
-            ? <p><span className="empty pending" /> Waiting for first flip</p>
+            ? <p><span className="empty pending" /> {running ? "Waiting for first flip" : "Pending at stop"}</p>
             : <p><span className="empty" /> No flip by {horizon} s</p>}
         </section>
-        <section>
-          <h2>Selected pendulum</h2>
-          <canvas ref={pendulumCanvas} width={480} height={480} aria-label="Double pendulum animation" />
-          {angles
-            ? <p>θ₁ {angles[0].toFixed(3)} rad · θ₂ {angles[1].toFixed(3)} rad
-                {flipTime !== null && " · first flip in " + flipTime.toFixed(timeDigits) + " s"}
-              </p>
-            : <p>Click a cell to animate its pendulum.</p>}
-          {cell && !trajectory && !error && <p role="status">Computing trajectory…</p>}
+        <section className="comparison-panel">
+          <h2>Pendulum comparison</h2>
+          {comparison && <PendulumComparison key={comparison.id} tracks={comparison.tracks} digits={timeDigits} />}
+          {computing && <p role="status">Computing trajectories…</p>}
+          {!comparison && !computing && !error && <p>Click a cell or drag a region on the map.</p>}
           {error && <p role="alert">{error}</p>}
         </section>
       </div>

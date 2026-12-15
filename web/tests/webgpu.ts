@@ -1,7 +1,7 @@
 import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuTrajectory } from "../src/webgpu";
 import { decodeTileSamples, tileCell, type TileManifest } from "../src/saved-tiles";
 import type { State } from "../src/trajectory";
-import { flipColors, mapPixel, zoomWindow } from "../src/map-view";
+import { boxPosition, cellBounds, flipColors, mapPixel, panWindow, sampleRegion, zoomWindow } from "../src/map-view";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -103,6 +103,20 @@ async function testScaling() {
   const view = zoomWindow({ row: 0, col: 0, size: 96 }, 96, { row: 95, col: 95 }, false);
   const corner = mapPixel(view, 48, 47, 47);
   check(view.size === 48 && corner.row === 95 && corner.col === 95, "Zoom changes the selected coordinates");
+  const region = cellBounds({ row: 20, col: 6 }, { row: 3, col: 50 });
+  const selected = sampleRegion(region, 9);
+  check(selected.length === 9 && new Set(selected.map(({ row, col }) => [row, col].join(","))).size === 9,
+    "A comparison region did not produce distinct cells");
+  check(selected.every(({ row, col }) => row >= 3 && row <= 20 && col >= 6 && col <= 50),
+    "A comparison point escaped its region");
+  const thin = sampleRegion(cellBounds({ row: 0, col: 5 }, { row: 90, col: 5 }), 4);
+  check(thin.length === 4 && thin[0].row - thin[3].row > 60, "A thin region was sampled unevenly");
+  const tiny = cellBounds({ row: 47, col: 27 }, { row: 47, col: 28 });
+  check(sampleRegion(tiny, 9).length === 2, "A small region repeated a cell");
+  const moved = panWindow(view, 96, 10_000, -10_000);
+  check(moved.row === 48 && moved.col === 0, "Panning escaped the map");
+  check(boxPosition(region, { row: 0, col: 0, size: 96 }) !== null, "A visible region was not drawn");
+  check(boxPosition(region, { row: 21, col: 3, size: 10 }) === null, "An off-screen region was drawn");
   const early = flipColors(1000).slice(3 * 20, 3 * 21);
   const late = flipColors(1000).slice(3 * 800, 3 * 801);
   check(early[2] > early[1] && late[1] > late[2], "Early and late flips use the same hue");
@@ -123,7 +137,7 @@ async function testScaling() {
 const output = document.querySelector<HTMLElement>("#result")!;
 Promise.all([testMap(), testScaling(), testTimeSteps()]).then(([frames]) => {
   output.dataset.result = "pass";
-  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, tile formats, zoom and matching trajectories.";
+  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, tile formats, region selection, zoom and matching trajectories.";
 }, (error: unknown) => {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);

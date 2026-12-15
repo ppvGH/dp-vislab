@@ -42,3 +42,55 @@ export function sampledIndex(cell: Cell, size: number, sourceSize: number): numb
   const stride = size / sourceSize;
   return Math.floor(cell.row / stride) * sourceSize + Math.floor(cell.col / stride);
 }
+
+export type CellBounds = { minRow: number; maxRow: number; minCol: number; maxCol: number };
+
+export function cellBounds(first: Cell, last: Cell): CellBounds {
+  return {
+    minRow: Math.min(first.row, last.row),
+    maxRow: Math.max(first.row, last.row),
+    minCol: Math.min(first.col, last.col),
+    maxCol: Math.max(first.col, last.col),
+  };
+}
+
+export function sampleRegion(bounds: CellBounds, limit: number): Cell[] {
+  const height = bounds.maxRow - bounds.minRow + 1;
+  const width = bounds.maxCol - bounds.minCol + 1;
+  const count = Math.min(limit, height * width);
+  const rows = Math.min(count, height, Math.max(Math.ceil(count / width), Math.round(Math.sqrt(count * height / width))));
+  const cells: Cell[] = [];
+  for (let i = 0; i < rows; i++) {
+    const row = bounds.maxRow - Math.floor((i + 0.5) * height / rows);
+    const columns = Math.floor(count / rows) + Number(i < count % rows);
+    for (let j = 0; j < columns; j++) {
+      const col = bounds.minCol + Math.floor((j + 0.5) * width / columns);
+      cells.push({ row, col });
+    }
+  }
+  return cells;
+}
+
+export function panWindow(view: MapWindow, mapSize: number, rows: number, cols: number): MapWindow {
+  const limit = mapSize - view.size;
+  return {
+    row: Math.min(limit, Math.max(0, view.row + rows)),
+    col: Math.min(limit, Math.max(0, view.col + cols)),
+    size: view.size,
+  };
+}
+
+export function boxPosition(bounds: CellBounds, view: MapWindow) {
+  const left = Math.max(bounds.minCol, view.col);
+  const right = Math.min(bounds.maxCol + 1, view.col + view.size);
+  const bottom = Math.max(bounds.minRow, view.row);
+  const top = Math.min(bounds.maxRow + 1, view.row + view.size);
+  if (left >= right || bottom >= top) return null;
+  const percent = 100 / view.size;
+  return {
+    left: (left - view.col) * percent + "%",
+    top: (view.row + view.size - top) * percent + "%",
+    width: (right - left) * percent + "%",
+    height: (top - bottom) * percent + "%",
+  };
+}
