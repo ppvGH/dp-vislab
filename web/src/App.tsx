@@ -8,8 +8,8 @@ import { simulateTrajectory, type Precision } from "./trajectory";
 import { PendulumComparison, type PendulumTrack } from "./PendulumComparison";
 import { generateGpuMap, gpuSupport, previewSize, simulateGpuTrajectory, WEBGPU_PRECISION, type GpuMapFrame, type GpuSupport } from "./webgpu";
 import {
-  FLIP_CRITERION, HIGH_RESOLUTION_SIZE, halfResolutionSample, halfResolutionView, readManifest,
-  readSavedView, recenterSavedView, savedCell, savedOpening, savedOverview, type SavedAddress, type SavedView,
+  FLIP_CRITERION, readManifest, readSavedView, recenterSavedView, savedCell, savedOverview,
+  type SavedAddress, type SavedView,
 } from "./saved-tiles";
 
 type MapData = {
@@ -35,7 +35,6 @@ const TIME_STEPS = [0.1, 0.01, 0.001] as const;
 const PENDULUM_COUNTS = [2, 4, 6, 9] as const;
 
 type Gesture = { id: number; pixel: Cell; x: number; y: number; mode: "select" | "pan" };
-type ResolutionComparison = { native: SavedView; coarse: SavedView | null };
 
 type GpuMap = {
   size: number;
@@ -108,7 +107,6 @@ export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
   const [savedView, setSavedView] = useState<SavedView | null>(null);
-  const [resolutionComparison, setResolutionComparison] = useState<ResolutionComparison | null>(null);
   const [gridSize, setGridSize] = useState(512);
   const [duration, setDuration] = useState(10);
   const [timeStep, setTimeStep] = useState<number>(0.01);
@@ -125,7 +123,6 @@ export default function App() {
   const [draftBox, setDraftBox] = useState<CellBounds | null>(null);
   const [error, setError] = useState("");
   const mapCanvas = useRef<HTMLCanvasElement>(null);
-  const coarseCanvas = useRef<HTMLCanvasElement>(null);
   const gesture = useRef<Gesture | null>(null);
   const comparisonId = useRef(0);
   const trajectoryRequest = useRef<AbortController | null>(null);
@@ -143,13 +140,13 @@ export default function App() {
       }
       const manifest = await readManifest(request.signal).catch(() => null);
       const saved = manifest
-        ? await readSavedView(manifest, savedOpening(manifest), request.signal).catch(() => null)
+        ? await readSavedView(manifest, savedOverview(manifest), request.signal).catch(() => null)
         : null;
       if (request.signal.aborted) return;
       setMap(snapshot);
       if (saved) {
         setSavedView(saved);
-        if (saved.manifest.size === HIGH_RESOLUTION_SIZE) setGridSize(HIGH_RESOLUTION_SIZE);
+        if (saved.manifest.size === 8192) setGridSize(8192);
       }
     }
     void init().catch((reason) => {
@@ -169,10 +166,7 @@ export default function App() {
   }, []);
 
   const saved = gpuMap ? null : savedView;
-  const native = saved?.address.level === HIGH_RESOLUTION_SIZE ? saved : null;
-  const coarser = resolutionComparison?.native === native ? resolutionComparison : null;
-  const overview = saved ? savedOverview(saved.manifest) : null;
-  const savedSelected = gridSize === HIGH_RESOLUTION_SIZE;
+  const savedSelected = gridSize === 8192;
   const gridLimit = gpu?.gridLimit ?? 0;
   const dt = gpuMap?.dt ?? saved?.manifest.dt_s ?? map?.dt_s ?? 0.01;
   const savedPrecision = saved
@@ -206,26 +200,6 @@ export default function App() {
     }, steps, pending, box ? null : cell);
   }, [map, samples, size, sourceSize, row, col, viewSize, colors, steps, dt, pending, cell, box]);
 
-  useEffect(() => {
-    if (!native) return;
-    const request = new AbortController();
-    void readSavedView(native.manifest, halfResolutionView(native.address), request.signal)
-      .then((coarse) => {
-        if (!request.signal.aborted) setResolutionComparison({ native, coarse });
-      }, () => {
-        if (!request.signal.aborted) setResolutionComparison({ native, coarse: null });
-      });
-    return () => request.abort();
-  }, [native]);
-
-  useEffect(() => {
-    const canvas = coarseCanvas.current;
-    const coarse = coarser?.coarse;
-    if (!native || !canvas || !coarse) return;
-    drawMap(canvas, { row, col, size: viewSize }, colors,
-      (point) => halfResolutionSample(coarse, native.address, point), steps, false, null);
-  }, [native, coarser, row, col, viewSize, colors, steps]);
-
   function clearSelection() {
     trajectoryRequest.current?.abort();
     setCell(null);
@@ -250,11 +224,11 @@ export default function App() {
 
   function selectSize(size: number) {
     setGridSize(size);
-    if (size === HIGH_RESOLUTION_SIZE) showSavedMap();
+    if (size === 8192) showSavedMap();
   }
 
   async function generateMap() {
-    if (!map || gridSize > gridLimit || savedSelected) return;
+    if (!map || gridSize > gridLimit || gridSize === 8192) return;
     gpuRequest.current?.abort();
     const request = new AbortController();
     gpuRequest.current = request;
@@ -326,16 +300,18 @@ export default function App() {
     }
   }
 
-  function zoomSavedTo(level: number, anchor: Cell | null = null, extent?: number) {
+  function zoomSavedTo(level: number, anchor: Cell | null = null) {
     if (!saved) return;
     const center = { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
-    void changeSavedView(recenterSavedView(saved.address, level, anchor ?? center, extent));
+    void changeSavedView(recenterSavedView(saved.address, level, anchor ?? center));
   }
 
   function resetZoom() {
     if (loadingSavedView) return;
     setWindow(null);
-    if (overview && !atOverview) void changeSavedView(overview);
+    if (saved && saved.address.level > saved.address.size) {
+      void changeSavedView(savedOverview(saved.manifest));
+    }
   }
 
   function anglesAt({ row, col }: Cell): [number, number] {
@@ -486,21 +462,19 @@ export default function App() {
   const region = draftBox ?? box;
   const regionStyle = region ? boxPosition(region, view) : null;
   const canPan = Boolean(window || (saved && saved.address.level > saved.address.size));
-  const atOverview = overview?.level === saved?.address.level && overview?.size === saved?.address.size;
-  const canReset = Boolean(window || (saved && !atOverview));
 
   return (
     <main>
       <h1>dp-vislab</h1>
-      <div className={native ? "panels resolution-panels" : "panels"}>
+      <div className="panels">
         <section>
           <h2>Time to first flip</h2>
           <div className="map-controls">
             <label>
               Grid size{" "}
               <select value={gridSize} disabled={running} onChange={(event) => selectSize(Number(event.target.value))}>
-                {[96, 512, 1024, 2048, 4096, HIGH_RESOLUTION_SIZE].map((size) => (
-                  <option key={size} value={size}>{size} × {size}{size === 96 ? " (test)" : size === HIGH_RESOLUTION_SIZE ? " (saved)" : ""}</option>
+                {[96, 512, 1024, 2048, 4096, 8192].map((size) => (
+                  <option key={size} value={size}>{size} × {size}{size === 96 ? " (test)" : size === 8192 ? " (saved)" : ""}</option>
                 ))}
               </select>
             </label>
@@ -532,12 +506,9 @@ export default function App() {
             </label>
             <button type="button" disabled={running || loadingSavedView || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
             <button type="button" disabled={running || loadingSavedView || !canPan} onClick={zoomOut}>Zoom out</button>
-            <button type="button" disabled={running || loadingSavedView || !canReset} onClick={resetZoom}>
-              {saved ? "Full map" : "Reset zoom"}
-            </button>
+            <button type="button" disabled={running || loadingSavedView || !canPan} onClick={resetZoom}>Reset zoom</button>
             {saved && saved.address.level < saved.manifest.size && (
-              <button type="button" disabled={loadingSavedView}
-                onClick={() => zoomSavedTo(saved.manifest.size, cell, saved.manifest.tile_size)}>Native detail</button>
+              <button type="button" disabled={loadingSavedView} onClick={() => zoomSavedTo(saved.manifest.size, cell)}>Native detail</button>
             )}
           </div>
           <p>WebGPU · {WEBGPU_PRECISION} · {adapter ?? (gpu ? "Unavailable" : "Detecting adapter…")}</p>
@@ -552,37 +523,23 @@ export default function App() {
           </p>}
           {savedSelected && !saved && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
           {!savedSelected && gridLimit > 0 && !canGenerate && <p>This grid exceeds the WebGPU device's storage limit.</p>}
-          <div className={native ? "resolution-pair" : undefined}>
-            <div>
-              {native && <h3>8K native detail</h3>}
-              <div className="map-frame">
-                <canvas
-                  ref={mapCanvas}
-                  className={"map " + (dragMode === "pan" && canPan ? "pan" : "")}
-                  width={pixels}
-                  height={pixels}
-                  tabIndex={0}
-                  onPointerDown={beginGesture}
-                  onPointerMove={updateGesture}
-                  onPointerUp={endGesture}
-                  onPointerCancel={cancelGesture}
-                  onLostPointerCapture={cancelGesture}
-                  onKeyDown={mapKey}
-                  aria-label="First-flip map"
-                  aria-describedby="map-instructions"
-                />
-                {regionStyle && <div className="region-box" style={regionStyle} />}
-              </div>
-            </div>
-            {native && <div>
-              <h3>4K sampling</h3>
-              <div className="map-frame">
-                {coarser?.coarse
-                  ? <canvas ref={coarseCanvas} width={pixels} height={pixels} className="resolution-raster"
-                    aria-label="First-flip map sampled at 4K over the same angle range" />
-                  : <p className="resolution-status" role="status">{coarser ? "4K tiles unavailable." : "Loading 4K…"}</p>}
-              </div>
-            </div>}
+          <div className="map-frame">
+            <canvas
+              ref={mapCanvas}
+              className={"map " + (dragMode === "pan" && canPan ? "pan" : "")}
+              width={pixels}
+              height={pixels}
+              tabIndex={0}
+              onPointerDown={beginGesture}
+              onPointerMove={updateGesture}
+              onPointerUp={endGesture}
+              onPointerCancel={cancelGesture}
+              onLostPointerCapture={cancelGesture}
+              onKeyDown={mapKey}
+              aria-label="First-flip map"
+              aria-describedby="map-instructions"
+            />
+            {regionStyle && <div className="region-box" style={regionStyle} />}
           </div>
           <p id="map-instructions" className="map-hint">
             Click a cell or drag a region to compare. Use Pan or the arrow keys to navigate a zoomed map.

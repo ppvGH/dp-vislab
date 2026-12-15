@@ -16,7 +16,6 @@ export type TileManifest = {
 );
 
 const OVERVIEW_SIZE = 1024;
-export const HIGH_RESOLUTION_SIZE = 8192;
 
 type TileAddress = { level: number; row: number; col: number };
 export type SavedAddress = MapWindow & { level: number };
@@ -31,40 +30,12 @@ export function savedOverview(manifest: TileManifest): SavedAddress {
   return { level: size, row: 0, col: 0, size };
 }
 
-export function savedOpening(manifest: TileManifest): SavedAddress {
-  if (manifest.size !== HIGH_RESOLUTION_SIZE) return savedOverview(manifest);
-  const { size: level, tile_size: size } = manifest;
-  // Open on a boundary where adjacent initial conditions have visibly different flip times.
-  const row = level * 5 / 32 - size / 2;
-  const col = level * 23 / 32 - size / 2;
-  return { level, row, col, size };
-}
-
-export function recenterSavedView(
-  address: SavedAddress, level: number, anchor: Cell, size = address.size,
-): SavedAddress {
+export function recenterSavedView(address: SavedAddress, level: number, anchor: Cell): SavedAddress {
   const scale = level / address.level;
-  const origin = (start: number, point: number) => Math.floor((start + point + 0.5) * scale - size / 2);
-  const view = panWindow({ row: 0, col: 0, size }, level,
+  const origin = (start: number, point: number) => Math.floor((start + point + 0.5) * scale - address.size / 2);
+  const view = panWindow({ row: 0, col: 0, size: address.size }, level,
     origin(address.row, anchor.row), origin(address.col, anchor.col));
   return { ...view, level };
-}
-
-export function halfResolutionView(address: SavedAddress): SavedAddress {
-  const level = address.level / 2;
-  const row = Math.floor(address.row / 2);
-  const col = Math.floor(address.col / 2);
-  const height = Math.ceil((address.row + address.size) / 2) - row;
-  const width = Math.ceil((address.col + address.size) / 2) - col;
-  const size = Math.max(height, width);
-  const view = panWindow({ row: 0, col: 0, size }, level, row, col);
-  return { ...view, level };
-}
-
-export function halfResolutionSample(view: SavedView, nativeAddress: SavedAddress, point: Cell): number {
-  const row = Math.floor((nativeAddress.row + point.row) / 2) - view.address.row;
-  const col = Math.floor((nativeAddress.col + point.col) / 2) - view.address.col;
-  return view.samples[row * view.address.size + col];
 }
 
 function sampleBytes(manifest: TileManifest): 2 | 4 {

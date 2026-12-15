@@ -109,16 +109,12 @@ Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
 **Reset zoom** to return to a wider view. The same controls work on the
 saved JSON snapshot and on the tile pyramid.
 
-The saved **8,192 × 8,192** map opens at native grid spacing on a region
-near a first-flip boundary. Beside it, the 4K sampling level of the same
-saved map shows the same angle range with half as many samples per axis.
-Both views use the same time filter and colors. Use **Pan** or **Zoom in**
-on the 8K view to explore the region in both panels. Select **Full map** for
-the 1,024 × 1,024 overview of the domain. From there, **Native detail** returns
-to the original grid spacing around the selected point or the center.
-
-From a Python environment with dp-vislab built with CUDA, generate a
-70-second dataset from the repository root.
+The **8,192 × 8,192** option opens the whole map with 1,024 × 1,024 samples
+assembled from sixteen tiles. The view label shows how many original cells
+separate adjacent samples. Use **Zoom in** for finer sampling or choose
+**Native detail** to go straight to the original grid spacing around the
+selected point or the center. From a Python environment with dp-vislab built
+with CUDA, generate a 70-second dataset from the repository root.
 
 ```console
 dp-vislab map --backend cuda --precision float32 --dt 0.01 --size 8192 --seconds 70 --tiles web/public/flip-tiles-upright
@@ -134,8 +130,8 @@ arithmetic. The viewer loads the tiles that cover the visible area. Click
 a cell and use **Zoom in** to center the view on it. Use **Zoom out** to
 return to a wider area.
 
-In preview, compare the opening 8K and 4K views, pan to another area, and
-check **Full map**. Then adjust the slider and generate a smaller live grid. When deploying the
+In preview, check the 1,024-sample overview, open **Native detail**,
+adjust the slider, and generate a smaller live grid. When deploying the
 high-resolution dataset, include the generated `web/public/flip-tiles-upright`
 directory in the commit. The website can use the small saved JSON snapshot
 if the tiled dataset is absent. Regenerate any dataset built using the
