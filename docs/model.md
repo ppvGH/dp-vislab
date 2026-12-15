@@ -39,16 +39,22 @@ Check numerical convergence by reducing `dt` when interpreting a trajectory.
 
 ## Time to first flip
 
-A flip occurs when either arm rotates through at least 2π radians in
-one direction. The detector uses each arm's unwrapped angle and measures its
-rotation from the initial sample or from its most recent reversal. A pause
-keeps the current reference angle. Either direction counts.
+We use [Heyl's convention](https://www.famaf.unc.edu.ar/~vmarconi/fiscomp/Double.pdf#page=3).
+A flip is the first time either arm crosses the upward vertical in either
+direction. The angles are measured from the downward vertical, so the
+upward positions are the odd multiples of π.
 
-The result is the time of the earliest sample at which either arm reaches
-2π. Its resolution is the integration time step `dt`. If neither arm
-completes a turn by `steps * dt`, the JSON stores `null` for that cell.
+The map samples the cell centers on both angle axes in `[-π, π)`, with
+both arms initially at rest. The first sample beyond either boundary
+`-π` or `π` supplies the reported time. Touching a boundary and returning
+to the same side does not count as a crossing. Cells with no crossing by
+`steps * dt` store `null`.
 
-The grid samples the centers of cells spanning `[-π, π)` on both angle axes.
-The initial angular velocities are zero. With zero-based indices,
-`first_full_turn_s[j][i]` corresponds to `theta1_rad[i]` and `theta2_rad[j]`.
+The JSON declares `flip_criterion: "upright-crossing"`. With zero-based
+indices, `first_flip_s[j][i]` is the event time for `theta1_rad[i]` and
+`theta2_rad[j]`. Tiled exports store the same event as an integer sample
+index and use zero for cells without an event.
 
+Map generation stops at the recorded crossing. A selected pendulum
+continues to the time horizon, with an orange color from its first
+crossing onward.

@@ -1,12 +1,13 @@
 """Desktop plots for dp-vislab."""
 
 from concurrent.futures import ThreadPoolExecutor
+from math import ceil, log10
 from time import monotonic
 
 import numpy as np
 
-from ._core import simulate
-from .maps import map_turn_times
+from ._core import _simulate_with_flip
+from .maps import DEFAULT_PRECISION, map_turn_times
 
 
 def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
@@ -19,11 +20,13 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
     theta1_grid = np.asarray(result["theta1_rad"])
     theta2_grid = np.asarray(result["theta2_rad"])
     if frames is None:
-        times = np.asarray(result["first_full_turn_s"], dtype=float)
+        times = np.asarray(result["first_flip_s"], dtype=float)
         times[np.isnan(times)] = -1
     else:
         times = np.full((theta2_grid.size, theta1_grid.size), np.nan)
     dt, steps = result["dt_s"], result["steps"]
+    precision = result.get("precision", DEFAULT_PRECISION)
+    time_digits = min(9, max(2, ceil(-log10(dt))))
     horizon = dt * steps
     no_turn_color = "#dfe4ec"
     pending_color = "#ffffff"
@@ -41,7 +44,7 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
         vmax=horizon if horizon > 0 else 1,
     )
     map_ax.set(
-        title="Time to first flip",
+        title=f"Time to first flip · {precision} · Δt {dt:g} s",
         xlabel=r"Initial angle $\theta_1$ (rad)",
         ylabel=r"Initial angle $\theta_2$ (rad)",
     )
@@ -65,17 +68,20 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
         xlabel="x (m)", ylabel="y (m)",
     )
     pendulum_ax.grid(alpha=0.25)
-    rods, = pendulum_ax.plot([], [], "o-", color="#2563eb", linewidth=2)
+    before_flip = "#2563eb"
+    after_flip = "#c2410c"
+    rods, = pendulum_ax.plot([], [], "o-", color=before_flip, linewidth=2)
     clock = pendulum_ax.text(0.03, 0.94, "", transform=pendulum_ax.transAxes)
     timer = fig.canvas.new_timer(interval=33)
     trajectory = None
     started_at = 0.0
 
     def draw_frame():
-        sample_times, x, y = trajectory
+        sample_times, x, y, flip_sample = trajectory
         frame = np.searchsorted(sample_times, monotonic() - started_at, side="right") - 1
         rods.set_data(x[frame], y[frame])
-        clock.set_text(f"t = {sample_times[frame]:.2f} s")
+        rods.set_color(after_flip if 0 <= flip_sample <= frame else before_flip)
+        clock.set_text(f"t = {sample_times[frame]:.{time_digits}f} s")
         fig.canvas.draw_idle()
         if frame == sample_times.size - 1:
             timer.stop()
@@ -99,12 +105,14 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
         omega1, omega2 = result["initial_angular_velocities_rad_per_s"]
 
         timer.stop()
-        sample_times, states = simulate((theta1, theta2, omega1, omega2), dt, steps)
+        sample_times, states, flip_sample = _simulate_with_flip(
+            (theta1, theta2, omega1, omega2), dt, steps, precision=precision,
+        )
         pivot = np.zeros(sample_times.size)
         angles = states[:, :2]
         x = np.column_stack((pivot, np.sin(angles))).cumsum(axis=1)
         y = np.column_stack((pivot, -np.cos(angles))).cumsum(axis=1)
-        trajectory = sample_times, x, y
+        trajectory = sample_times, x, y, flip_sample
 
         marker.set_data([theta1], [theta2])
         pendulum_ax.set_title(f"θ₁ = {theta1:.3f} rad, θ₂ = {theta2:.3f} rad")
@@ -121,6 +129,7 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
         return
 
     failure = None
+    generation_started = monotonic()
     status = fig.suptitle(f"Simulated time 0 / {horizon:g} s")
     progress_timer = fig.canvas.new_timer(interval=20)
 
@@ -137,11 +146,16 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
                 finished = step == steps
                 times[:] = np.where(samples >= 0, samples * dt, -1 if finished else np.nan)
                 image.set_data(times)
-                status.set_text(f"Simulated time {step * dt:.2f} / {horizon:g} s")
+                label = f"Simulated time {step * dt:.{time_digits}f} / {horizon:g} s"
+                if 0 < step < steps:
+                    remaining = round((monotonic() - generation_started) * (steps - step) / step)
+                    minutes, seconds = divmod(remaining, 60)
+                    label += f" · ETA {minutes:d}m {seconds:02d}s"
+                status.set_text(label)
                 if finished:
                     progress_timer.stop()
                     if on_complete is not None:
-                        on_complete({**result, "first_full_turn_s": map_turn_times(samples, dt)})
+                        on_complete({**result, "first_flip_s": map_turn_times(samples, dt)})
                 else:
                     pending = worker.submit(next, frames)
                 fig.canvas.draw_idle()

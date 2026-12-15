@@ -5,23 +5,38 @@ from operator import index
 
 import numpy as np
 
-from ._core import MapProgress
+from . import _core
 
 
-def map_metadata(size: int, dt: float, steps: int) -> dict:
+FLIP_CRITERION = "upright-crossing"
+PRECISIONS = ("float64", "float32")
+DEFAULT_PRECISION = "float64"
+MAX_STEPS = np.iinfo(np.int32).max
+
+
+def map_metadata(size: int, dt: float, steps: int, *, precision: str = DEFAULT_PRECISION) -> dict:
     """Describe the square grid and its integration settings."""
     size = index(size)
     dt = float(dt)
     steps = index(steps)
     if size < 1:
         raise ValueError("Grid size must be positive")
-    if not np.isfinite(dt) or dt <= 0 or steps < 0:
-        raise ValueError("dt must be finite and positive, and steps must be nonnegative")
+    if not np.isfinite(dt) or dt <= 0:
+        raise ValueError("dt must be finite and positive")
+    if not 0 <= steps <= MAX_STEPS:
+        raise ValueError(f"Steps must be between 0 and {MAX_STEPS}")
+    if precision not in PRECISIONS:
+        raise ValueError("Precision must be float64 or float32")
 
-    angles = -np.pi + (np.arange(size) + 0.5) * (2 * np.pi / size)
+    real = np.float32 if precision == "float32" else np.float64
+    pi = real(np.pi)
+    spacing = real(2) * pi / real(size)
+    angles = -pi + (np.arange(size, dtype=real) + real(0.5)) * spacing
     return {
-        "event": "Either arm completes a flip of 2 pi radians without reversing",
+        "flip_criterion": FLIP_CRITERION,
+        "event": "Either arm crosses the upward vertical",
         "dt_s": dt,
+        "precision": precision,
         "steps": steps,
         "initial_angular_velocities_rad_per_s": [0.0, 0.0],
         "theta1_rad": angles.tolist(),
@@ -29,18 +44,21 @@ def map_metadata(size: int, dt: float, steps: int) -> dict:
     }
 
 
-def _map_backend(backend: str):
+def _map_backend(backend: str, precision: str):
+    if precision not in PRECISIONS:
+        raise ValueError("Precision must be float64 or float32")
     if backend == "cpu":
-        return MapProgress
-    if backend != "cuda":
+        native = _core
+    elif backend == "cuda":
+        try:
+            from . import _cuda as native
+        except ImportError as exc:
+            raise RuntimeError(
+                "CUDA backend unavailable. Install dp-vislab with DP_VISLAB_ENABLE_CUDA=ON."
+            ) from exc
+    else:
         raise ValueError(f"Unknown backend {backend!r}")
-    try:
-        from ._cuda import MapProgress as CudaMapProgress
-    except ImportError as exc:
-        raise RuntimeError(
-            "CUDA backend unavailable. Install dp-vislab with DP_VISLAB_ENABLE_CUDA=ON."
-        ) from exc
-    return CudaMapProgress
+    return native.MapProgress32 if precision == "float32" else native.MapProgress
 
 
 def map_turn_times(samples: np.ndarray, dt: float) -> list[list[float | None]]:
@@ -55,21 +73,47 @@ def iter_turn_frames(metadata: dict, backend: str = "cpu") -> Iterator[tuple[int
     """Advance the whole grid together and yield first-flip samples seen so far."""
     size = len(metadata["theta1_rad"])
     steps = metadata["steps"]
-    progress = _map_backend(backend)(size, 0, size, metadata["dt_s"])
+    precision = metadata.get("precision", DEFAULT_PRECISION)
+    progress = _map_backend(backend, precision)(size, 0, size, metadata["dt_s"])
+    batch_steps = max(1, 16_000_000 // size**2)
     steps_per_frame = max(1, (steps + 39) // 40)
 
     for start in range(0, max(1, steps), steps_per_frame):
         end = min(steps, start + steps_per_frame)
-        yield end, progress.advance(end - start)
+        samples = (
+            progress.advance_batched(end - start, batch_steps) if backend == "cuda"
+            else progress.advance(end - start)
+        )
+        yield end, samples
 
 
-def first_turn_map(size: int, dt: float, steps: int, *, backend: str = "cpu") -> dict:
+def iter_row_samples(metadata: dict, backend: str = "cpu") -> Iterator[tuple[int, np.ndarray]]:
+    """Compute full rows in bounded batches for JSON or tile export."""
+    size = len(metadata["theta1_rad"])
+    steps = metadata["steps"]
+    native_map = _map_backend(backend, metadata.get("precision", DEFAULT_PRECISION))
+    rows_per_batch = 64 if backend == "cuda" else 16
+    for first in range(0, size, rows_per_batch):
+        rows = min(rows_per_batch, size - first)
+        progress = native_map(size, first, rows, metadata["dt_s"])
+        if backend == "cuda":
+            batch_steps = max(1, 16_000_000 // (rows * size))
+            samples = progress.advance_batched(steps, batch_steps)
+        else:
+            samples = progress.advance(steps)
+        yield first, samples
+
+
+def first_turn_map(
+    size: int, dt: float, steps: int, *, backend: str = "cpu",
+    precision: str = DEFAULT_PRECISION, on_progress=None,
+) -> dict:
     """Compute a complete map in row batches to limit memory use during export."""
-    result = map_metadata(size, dt, steps)
-    native_map = _map_backend(backend)
+    result = map_metadata(size, dt, steps, precision=precision)
     rows = []
-    for first in range(0, size, 16):
-        progress = native_map(size, first, min(16, size - first), result["dt_s"])
-        rows.extend(map_turn_times(progress.advance(result["steps"]), result["dt_s"]))
-    result["first_full_turn_s"] = rows
+    for first, samples in iter_row_samples(result, backend):
+        rows.extend(map_turn_times(samples, result["dt_s"]))
+        if on_progress is not None:
+            on_progress(first + len(samples), size)
+    result["first_flip_s"] = rows
     return result

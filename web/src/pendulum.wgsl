@@ -1,4 +1,3 @@
-// The constants and RK4 stages match include/pendulum/simulation.hpp.
 const PI: f32 = 3.141592653589793;
 const TWO_PI: f32 = 2.0 * PI;
 
@@ -10,20 +9,15 @@ struct Parameters {
     end_step: u32,
     dt: f32,
     capture: u32,
-    padding: u32,
-}
-
-struct Pendulum {
-    state: vec4f,
-    start_angle: vec2f,
-    direction: vec2i,
-    first_flip: u32,
+    dispatch_width: u32,
+    view_width: u32,
 }
 
 @group(0) @binding(0) var<uniform> settings: Parameters;
-@group(0) @binding(1) var<storage, read_write> pendulums: array<Pendulum>;
+@group(0) @binding(1) var<storage, read_write> pendulums: array<vec4f>;
 @group(0) @binding(2) var<storage, read_write> first_flips: array<u32>;
 @group(0) @binding(3) var<storage, read_write> trajectory: array<vec4f>;
+@group(0) @binding(4) var<storage, read_write> preview_flips: array<u32>;
 
 fn derivative(state: vec4f) -> vec4f {
     let g = 9.81;
@@ -45,55 +39,62 @@ fn rk4(state: vec4f, dt: f32) -> vec4f {
     return state + (dt / 6.0) * (a + 2.0 * b + 2.0 * c + d);
 }
 
-fn initial_state(index: u32) -> Pendulum {
+fn initial_state(index: u32) -> vec4f {
     let col = index % settings.width;
     let row = index / settings.width;
     let spacing = TWO_PI / f32(settings.width);
     let angles = vec2f(-PI) + (vec2f(f32(col), f32(row)) + vec2f(0.5)) * spacing;
-    return Pendulum(vec4f(angles, 0.0, 0.0), angles, vec2i(0), 0u);
+    return vec4f(angles, 0.0, 0.0);
+}
+
+fn store_flip(index: u32, sample: u32) {
+    first_flips[index] = sample;
+    if settings.view_width == 0u {
+        return;
+    }
+    let stride = settings.width / settings.view_width;
+    let x = index % settings.width;
+    let y = index / settings.width;
+    if x % stride == stride / 2u && y % stride == stride / 2u {
+        preview_flips[(y / stride) * settings.view_width + x / stride] = sample;
+    }
 }
 
 @compute @workgroup_size(64)
 fn advance(@builtin(global_invocation_id) id: vec3u) {
-    let index = id.x;
+    let index = id.x + id.y * settings.dispatch_width;
     if index >= settings.count {
         return;
     }
 
-    var pendulum: Pendulum;
+    let capture = settings.capture != 0u;
+    var flipped = first_flips[index] != 0u;
+    if flipped && !capture {
+        return;
+    }
+
+    var state: vec4f;
     if settings.start_step == 0u {
-        pendulum = initial_state(settings.first_cell + index);
-        if settings.capture != 0u {
-            trajectory[0] = pendulum.state;
+        state = initial_state(settings.first_cell + index);
+        if capture {
+            trajectory[0] = state;
         }
     } else {
-        pendulum = pendulums[index];
+        state = pendulums[index];
     }
 
     for (var step = settings.start_step; step < settings.end_step; step++) {
-        let previous = pendulum.state.xy;
-        pendulum.state = rk4(pendulum.state, settings.dt);
-        if settings.capture != 0u {
-            trajectory[step + 1u] = pendulum.state;
+        state = rk4(state, settings.dt);
+        if capture {
+            trajectory[step + 1u] = state;
         }
-        if pendulum.first_flip == 0u {
-            for (var arm = 0u; arm < 2u; arm++) {
-                let angle = pendulum.state[arm];
-                let direction = i32(sign(angle - previous[arm]));
-                if direction == 0 {
-                    continue;
-                }
-                if pendulum.direction[arm] != 0 && pendulum.direction[arm] != direction {
-                    pendulum.start_angle[arm] = previous[arm];
-                }
-                pendulum.direction[arm] = direction;
-                if abs(angle - pendulum.start_angle[arm]) >= TWO_PI {
-                    pendulum.first_flip = step + 1u;
-                    break;
-                }
+        if !flipped && any(abs(state.xy) > vec2f(PI)) {
+            store_flip(index, step + 1u);
+            if !capture {
+                return;
             }
+            flipped = true;
         }
     }
-    pendulums[index] = pendulum;
-    first_flips[index] = pendulum.first_flip;
+    pendulums[index] = state;
 }

@@ -62,5 +62,5 @@ if(BUILD_TESTING)
     endif()
 
     add_test(NAME equilibrium_stays_at_rest COMMAND test_core)
+    add_test(NAME map_stops_at_first_flip COMMAND test_core first-flip)
 endif()
-

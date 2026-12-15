@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #if defined(__CUDACC__)
@@ -36,8 +37,16 @@ DP_VISLAB_HOST_DEVICE StepState derivative(const StepState& state)
     const Real omega2 = state[3];
     const auto g = static_cast<Real>(9.81);
     const auto delta = theta1 - theta2;
+#if defined(__CUDA_ARCH__)
+    Real sin_delta, cos_delta;
+    if constexpr (std::is_same_v<Real, float>)
+        ::sincosf(delta, &sin_delta, &cos_delta);
+    else
+        ::sincos(delta, &sin_delta, &cos_delta);
+#else
     const auto cos_delta = cos(delta);
     const auto sin_delta = sin(delta);
+#endif
     const auto rhs1 = -Real{2} * g * sin(theta1) - omega2 * omega2 * sin_delta;
     const auto rhs2 = -g * sin(theta2) + omega1 * omega1 * sin_delta;
     const auto alpha1 = (rhs1 - cos_delta * rhs2) / (Real{2} - cos_delta * cos_delta);

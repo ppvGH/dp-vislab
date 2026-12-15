@@ -2,7 +2,8 @@
 
 dp-vislab is a Python package for simulating a double pendulum. Its C++ core
 uses a fixed-step fourth-order Runge–Kutta integrator. The package can simulate
-individual trajectories and map the time until either arm completes a flip without reversing direction.
+individual trajectories and map the time until either arm first crosses the
+upward vertical.
 
 ## Run locally
 
@@ -22,8 +23,11 @@ initial angles.
 Open the [live demo](https://ppvgh.github.io/dp-vislab/) and click a cell to
 animate its trajectory. The browser loads a precomputed map and uses the same
 C++ simulator compiled to WebAssembly to compute the selected trajectory.
-Select **Generate with WebGPU** to compute a new map and see the cells change
-color as their pendulums flip.
+Choose a time step and select **Generate with WebGPU** to compute a new
+float32 map. The page shows the graphics adapter chosen by the browser.
+On Windows, if that is the integrated GPU and you want to use the dedicated
+one, set your browser to **High performance** in **Settings → System →
+Display → Graphics**. See the [Windows GPU instructions](web/README.md#choose-a-gpu-on-windows).
 
 ## Documentation
 

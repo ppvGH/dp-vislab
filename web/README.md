@@ -3,20 +3,44 @@
 The [live demo](https://ppvgh.github.io/dp-vislab/) opens a saved first-flip
 map. Its trajectories use the C++ simulator compiled to WebAssembly.
 
-Choose a grid size and select **Generate with WebGPU** to compute a new map
-in the browser. The whole grid advances on the same simulated clock. Cells
+Choose a grid size and time step, then select **Generate with WebGPU** to
+compute a new map in the browser. The whole grid advances on the same simulated clock. Cells
 are white while they are waiting for a flip. Each cell takes its time color
-when an arm rotates through 360° without reversing. Cells still waiting at
-the end turn gray. Click a colored cell to animate it during generation, or
-select **Saved map** to switch back.
+when either arm crosses the upward vertical. Cells still waiting at
+the end turn gray. Map generation stops integrating each cell at its first
+flip. Click a colored cell during generation or any cell on a finished map
+to animate that pendulum through the full simulated interval. The pendulum
+changes from blue to orange when it first flips. Select **Saved map** to
+switch back.
 
 WebGPU uses the same fixed-step RK4 model and flip definition as the saved
-map. The WGSL shader uses 32-bit floating-point arithmetic, so times can
-differ from the double-precision CPU map. For a live WebGPU map, the selected
-trajectory is computed by the same shader. WebGPU requires a compatible
-browser and graphics adapter and a secure context such as GitHub Pages or a
-local loopback address. The saved map and its WebAssembly trajectories are
-available without WebGPU.
+map. The shader and live trajectories use float32. [WGSL floating-point
+types](https://www.w3.org/TR/WGSL/#floating-point-types) do not include
+float64. Saved maps can be generated in float32 or float64 and use that
+precision for WebAssembly playback. Rounding can move a crossing time
+across backends even when the precision and integration step match.
+
+WebGPU requires a compatible browser and GPU in a secure context such as
+GitHub Pages or a local loopback address. Saved maps and their WebAssembly
+trajectories are available without WebGPU.
+
+The purple-to-yellow legend shows first-flip time. The color scale gives
+more space to early flips, where many of the crossings occur. Gray means
+no flip by the selected horizon.
+
+## Choose a GPU on Windows
+
+The live demo shows the WebGPU adapter as reported by the browser. The
+browser may show a vendor and architecture in place of the GPU model. The
+demo requests high performance and the browser chooses the adapter.
+
+To use the dedicated GPU when Windows selects the integrated one, open
+**Settings → System → Display → Graphics**. Under **Custom options for
+apps**, select the browser you use for the live demo or add it as a
+**Desktop app**. Choose **Options → High performance**, check that Windows
+lists the dedicated GPU, and save. Fully restart that browser, reopen the
+demo, and check its WebGPU adapter label.
+[Windows graphics preferences](https://support.microsoft.com/en-us/windows/hardware/display-graphics/optimizations-for-windowed-games-in-windows-11)
 
 ## Build and preview locally
 
@@ -46,9 +70,55 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 Open the [WebGPU integration test](http://127.0.0.1:5173/dp-vislab/tests/webgpu.html)
 in a WebGPU-capable browser. The page reports `PASS` when the browser
-advances the grid progressively, detects both known flip regressions, and
-reproduces each flip in the selected trajectory. The test only needs npm
+advances the grid progressively, detects known upward crossings, and
+reproduces each flip in the selected trajectory while continuing to the
+end of the simulation. The test also exercises all three time steps and
+both saved tile sample widths. It only needs npm
 dependencies and WebGPU. It can run before building WebAssembly.
+
+## Generate and explore the saved high-resolution map
+
+The duration slider selects 10–70 seconds. For a live WebGPU map it sets the
+integration horizon. The time-step menu offers 0.1 s (fast), 0.01 s
+(default), and 0.001 s (fine). Its selection applies to the next live run.
+The map label shows the step and precision of the displayed data. For a
+saved map, the duration slider filters the stored flip times up to the
+horizon used when that map was generated.
+
+The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, and
+4,096 cells per side for live generation. Live availability depends on the
+graphics adapter's buffer limits. The preview of a grid above 512 cells per
+side displays representative cells while computing. The GPU advances in
+bounded dispatches and sends back only the samples needed for each preview.
+The completed map includes every cell, so zooming reveals additional data.
+Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
+**Reset zoom** to return to a wider view. The same controls work on the
+saved JSON snapshot and on the tile pyramid.
+
+The **8,192 × 8,192** option opens the saved map. From a Python environment
+with dp-vislab built with CUDA, generate a 70-second dataset from the
+repository root.
+
+```console
+dp-vislab map --backend cuda --precision float32 --dt 0.01 --size 8192 --seconds 70 --tiles web/public/flip-tiles-upright
+```
+
+The exporter reports progress and estimated remaining time for either CPU
+or CUDA. Use a new destination directory. The manifest stores the step,
+precision, and bytes per sample. A 70-second run at 0.001 s uses 32-bit
+sample indices to preserve flips after step 65,535. The viewer also reads
+existing version-2 tiles as float64 maps with 16-bit indices. The index
+width stores the flip sample. The precision setting controls the RK4
+arithmetic. The viewer opens the overview and loads one tile at a time as
+you zoom. Click a cell and use **Zoom in**
+to inspect its quadrant. Use **Zoom out** to return to the parent tile.
+
+In preview, check that the saved overview appears, zoom to a child tile,
+adjust the slider, and generate a smaller live grid. When deploying the
+high-resolution dataset, include the generated `web/public/flip-tiles-upright`
+directory in the commit. The website can use the small saved JSON snapshot
+if the tiled dataset is absent. Regenerate any dataset built using the
+full-revolution criterion before publishing it as an upright-crossing map.
 
 ## Regenerate the saved map
 

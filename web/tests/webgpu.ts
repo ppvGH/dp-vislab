@@ -1,25 +1,16 @@
-import { generateGpuMap, simulateGpuTrajectory } from "../src/webgpu";
+import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuTrajectory } from "../src/webgpu";
+import { decodeTileSamples, tileCell, type TileManifest } from "../src/saved-tiles";
 import type { State } from "../src/trajectory";
+import { flipColors, mapPixel, zoomWindow } from "../src/map-view";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
 function firstFlip(states: State[]): number {
-  const anchors = states[0].slice(0, 2);
-  const directions = [0, 0];
-  for (let step = 1; step < states.length; step++) {
-    for (let arm = 0; arm < 2; arm++) {
-      const current = states[step][arm];
-      const previous = states[step - 1][arm];
-      const direction = Math.sign(current - previous);
-      if (direction === 0) continue;
-      if (directions[arm] && directions[arm] !== direction) anchors[arm] = previous;
-      directions[arm] = direction;
-      if (Math.abs(current - anchors[arm]) >= 2 * Math.PI) return step;
-    }
-  }
-  return 0;
+  const sample = states.findIndex(([theta1, theta2], index) =>
+    index > 0 && (Math.abs(theta1) > Math.PI || Math.abs(theta2) > Math.PI));
+  return Math.max(0, sample);
 }
 
 async function testMap() {
@@ -28,15 +19,17 @@ async function testMap() {
   const steps = 1000;
   const signal = new AbortController().signal;
   const cases = [
-    { row: 14, col: 63, expected: 599 },
-    { row: 88, col: 94, expected: 386 },
+    { row: 14, col: 63, expected: 556 },
+    { row: 88, col: 94, expected: 31 },
+    { row: 0, col: 49, expected: 23 },
   ];
-  const appearedAt = [0, 0];
+  const appearedAt = cases.map(() => 0);
   let previous: Uint32Array = new Uint32Array(size ** 2);
   let end = 0;
   let frames = 0;
   for await (const frame of generateGpuMap(size, dt, steps, signal)) {
     check(frame.step > end && frame.step <= steps, "Simulated time did not advance");
+    check(frame.adapterName, "The active WebGPU adapter is missing");
     for (let i = 0; i < frame.firstFlips.length; i++) {
       const sample = frame.firstFlips[i];
       check(sample <= frame.step, "A flip was reported before its simulation step");
@@ -50,7 +43,8 @@ async function testMap() {
     frames++;
   }
   check(end === steps && frames > 1, "The map did not finish progressively");
-  check(appearedAt[1] > 0 && appearedAt[1] < appearedAt[0], "Cells did not appear in flip order");
+  check(appearedAt[2] > 0 && appearedAt[2] < appearedAt[1] && appearedAt[1] < appearedAt[0],
+    "Cells did not appear in flip order");
   check(previous[48 * size + 48] === 0, "A stable cell was marked as flipped");
 
   for (const { row, col, expected } of cases) {
@@ -59,15 +53,77 @@ async function testMap() {
     const trajectory = await simulateGpuTrajectory(size, row, col, dt, steps, signal);
     check(trajectory.states.length === steps + 1, "The trajectory is missing samples");
     check(trajectory.firstFlipSample === sample, "Map and animation disagree");
-    check(firstFlip(trajectory.states) === sample, "The animated arms did not reach a full flip at the reported step");
+    check(firstFlip(trajectory.states) === sample, "The animated arm did not cross the upward vertical at the reported step");
+    check(trajectory.times[steps] === steps * dt && sample < steps, "The animation ended at its first flip");
+    check(trajectory.states[steps].some((value, i) => value !== trajectory.states[sample][i]),
+      "The animated pendulum stopped moving after its first flip");
   }
   return frames;
 }
 
+async function testTimeSteps() {
+  const signal = new AbortController().signal;
+  for (const dt of [0.1, 0.001]) {
+    const steps = Math.round(0.6 / dt);
+    let sample = 0;
+    for await (const frame of generateGpuMap(96, dt, steps, signal)) {
+      sample = frame.firstFlips[88 * 96 + 94];
+    }
+    const selected = await simulateGpuTrajectory(96, 88, 94, dt, steps, signal);
+    check(sample > 0 && selected.firstFlipSample === sample, "A time-step preset disagrees with playback");
+    check(Math.abs(selected.times[steps] - 0.6) < 1e-10, "A time-step preset changed the horizon");
+  }
+}
+
+async function testScaling() {
+  const size = 1024;
+  if (await gpuGridLimit() >= size) {
+    const signal = new AbortController().signal;
+    const pixels = previewSize(size);
+    const stride = size / pixels;
+    const steps = 40;
+    let finished = false;
+    for await (const frame of generateGpuMap(size, 0.01, steps, signal)) {
+      check(frame.firstFlips.length === pixels ** 2, "The preview exceeded the display grid");
+      if (frame.step < steps) {
+        check(frame.fullFirstFlips === undefined, "The full grid was copied during a preview frame");
+        continue;
+      }
+      const full = frame.fullFirstFlips;
+      check(full?.length === size ** 2 && full.some(Boolean), "The finished map has no full-resolution flips");
+      check(frame.firstFlips.every((sample, index) => {
+        const { row, col } = mapPixel({ row: 0, col: 0, size }, pixels, Math.floor(index / pixels), index % pixels);
+        return (row % stride === Math.floor(stride / 2)) && sample === full[row * size + col];
+      }), "The preview and full-resolution cells disagree");
+      finished = true;
+    }
+    check(finished, "The large grid did not reach its final step");
+  }
+
+  const view = zoomWindow({ row: 0, col: 0, size: 96 }, 96, { row: 95, col: 95 }, false);
+  const corner = mapPixel(view, 48, 47, 47);
+  check(view.size === 48 && corner.row === 95 && corner.col === 95, "Zoom changes the selected coordinates");
+  const early = flipColors(1000).slice(3 * 20, 3 * 21);
+  const late = flipColors(1000).slice(3 * 800, 3 * 801);
+  check(early[2] > early[1] && late[1] > late[2], "Early and late flips use the same hue");
+
+  const manifest: TileManifest = { version: 2, flip_criterion: "upright-crossing", size: 8192, tile_size: 256, dt_s: 0.01, steps: 7000 };
+  const narrow = new ArrayBuffer(256 ** 2 * 2);
+  new DataView(narrow).setUint16(0, 6000, true);
+  check(decodeTileSamples(manifest, narrow)[0] === 6000, "A legacy tile sample was misread");
+  const wide = new ArrayBuffer(256 ** 2 * 4);
+  new DataView(wide).setUint32(0, 69999, true);
+  const fine = { ...manifest, version: 3, precision: "float32", sample_bytes: 4, dt_s: 0.001, steps: 70000 } as const;
+  check(decodeTileSamples(fine, wide)[0] === 69999, "A fine-step tile sample was truncated");
+  const last = tileCell({ manifest, address: { level: 8192, row: 31, col: 31 }, samples: new Uint16Array() }, 255, 255);
+  check(last.row === 8191 && last.col === 8191, "The final tile does not reach the grid boundary");
+}
+
+
 const output = document.querySelector<HTMLElement>("#result")!;
-testMap().then((frames) => {
+Promise.all([testMap(), testScaling(), testTimeSteps()]).then(([frames]) => {
   output.dataset.result = "pass";
-  output.textContent = "PASS: " + frames + " progressive frames, both flip regressions, and matching trajectories.";
+  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, tile formats, zoom and matching trajectories.";
 }, (error: unknown) => {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);

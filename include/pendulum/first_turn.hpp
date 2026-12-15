@@ -14,68 +14,117 @@ inline constexpr int no_turn = -1;
 inline constexpr int nonfinite_trajectory = -2;
 inline constexpr double pi = 3.14159265358979323846;
 
+template <typename Real>
 struct MapState {
-    double values[4];
+    Real values[4];
 
-    DP_VISLAB_TURN_HD double& operator[](std::size_t i) { return values[i]; }
-    DP_VISLAB_TURN_HD double operator[](std::size_t i) const { return values[i]; }
+    DP_VISLAB_TURN_HD Real& operator[](std::size_t i) { return values[i]; }
+    DP_VISLAB_TURN_HD Real operator[](std::size_t i) const { return values[i]; }
 };
 
-struct Turn {
-    double start;
-    int direction = 0;
+template <typename Real>
+DP_VISLAB_TURN_HD bool outside_upright_bounds(Real angle, Real lower, Real upper)
+{
+    return angle < lower || angle > upper;
+}
 
-    DP_VISLAB_TURN_HD bool update(double previous, double angle)
+namespace internal {
+
+template <typename Real>
+class UprightInterval {
+public:
+    explicit UprightInterval(Real initial)
+        : lower_(initial), upper_(initial)
     {
-        const double change = angle - previous;
-        if (change == 0.0)
-            return false;
-
-        const int next_direction = change > 0.0 ? 1 : -1;
-        if (direction != 0 && next_direction != direction)
-            start = previous;
-        direction = next_direction;
-        const double rotation = angle - start;
-        return rotation >= 2.0 * pi || rotation <= -2.0 * pi;
+        const Real wrapped = std::remainder(initial, Real{2} * upright);
+        if (std::abs(wrapped) != upright) {
+            const Real center = initial - wrapped;
+            lower_ = center - upright;
+            upper_ = center + upright;
+        }
     }
+
+    bool crossed(Real angle)
+    {
+        // If playback starts upright, use the side it first moves into.
+        if (lower_ == upper_) {
+            if (angle > upper_)
+                upper_ += Real{2} * upright;
+            else if (angle < lower_)
+                lower_ -= Real{2} * upright;
+        }
+        return outside_upright_bounds(angle, lower_, upper_);
+    }
+
+private:
+    static constexpr Real upright = static_cast<Real>(pi);
+    Real lower_;
+    Real upper_;
 };
 
-struct MapCell {
-    MapState state;
-    Turn first;
-    Turn second;
+} // namespace internal
+
+template <typename Real>
+int first_flip_sample(const std::vector<State<Real>>& trajectory)
+{
+    if (trajectory.empty())
+        return no_turn;
+
+    const auto& initial = trajectory.front();
+    internal::UprightInterval<Real> first(initial[0]);
+    internal::UprightInterval<Real> second(initial[1]);
+    for (std::size_t sample = 1; sample < trajectory.size(); ++sample) {
+        const auto& state = trajectory[sample];
+        if (!std::isfinite(state[0]) || !std::isfinite(state[1]))
+            return no_turn;
+        if (first.crossed(state[0]) || second.crossed(state[1]))
+            return static_cast<int>(sample);
+    }
+    return no_turn;
+}
+
+template <typename Real>
+struct FlipMapCell {
+    static constexpr Real upright = static_cast<Real>(pi);
+
+    MapState<Real> state;
     int sample = no_turn;
 
-    DP_VISLAB_TURN_HD static MapCell at(int row, int column, double spacing)
+    DP_VISLAB_TURN_HD static FlipMapCell at(int row, int column, Real spacing)
     {
-        const double theta1 = -pi + (static_cast<double>(column) + 0.5) * spacing;
-        const double theta2 = -pi + (static_cast<double>(row) + 0.5) * spacing;
-        return {MapState{{theta1, theta2, 0.0, 0.0}}, Turn{theta1}, Turn{theta2}};
+        const Real theta1 = -upright + (static_cast<Real>(column) + Real{0.5}) * spacing;
+        const Real theta2 = -upright + (static_cast<Real>(row) + Real{0.5}) * spacing;
+        return {MapState<Real>{{theta1, theta2, Real{0}, Real{0}}}};
     }
 
-    DP_VISLAB_TURN_HD void advance(int from, int to, double dt)
+    DP_VISLAB_TURN_HD void advance(int from, int to, Real dt)
     {
+        if (sample != no_turn)
+            return;
+
 #if defined(__CUDA_ARCH__)
         using ::isfinite;
 #else
         using std::isfinite;
 #endif
         for (int step = from; step < to; ++step) {
-            const MapState previous = state;
-            state = internal::rk4_step(previous, dt);
+            state = internal::rk4_step(state, dt);
             if (!isfinite(state[0]) || !isfinite(state[1])
                 || !isfinite(state[2]) || !isfinite(state[3])) {
                 sample = nonfinite_trajectory;
                 return;
             }
 
-            // Continue checking that the trajectory stays finite after a turn.
-            if (sample == no_turn
-                && (first.update(previous[0], state[0]) || second.update(previous[1], state[1])))
+            if (outside_upright_bounds(state[0], -upright, upright)
+                || outside_upright_bounds(state[1], -upright, upright)) {
                 sample = step + 1;
+                return;
+            }
         }
     }
 };
+
+using MapCell = FlipMapCell<double>;
 
 } // namespace pendulum
 

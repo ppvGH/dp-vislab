@@ -6,10 +6,15 @@ h2 { font-size: 1.15rem; }
 .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 canvas { display: block; width: 100%; height: auto; background: #fff; outline: 1px solid #d5deeb; }
 .map { cursor: crosshair; image-rendering: pixelated; }
-.legend { display: flex; align-items: center; gap: 8px; }
-.scale { width: min(45%, 180px); height: 12px; background: linear-gradient(to right, hsl(200, 80%, 82%), hsl(200, 80%, 26%)); }
+.legend { width: 100%; max-width: 380px; }
+.scale { height: 12px; }
+.ticks { position: relative; display: flex; justify-content: space-between; font-size: 0.8rem; margin-top: 4px; }
+.ticks span:nth-child(2) { position: absolute; left: 25%; transform: translateX(-50%); }
+.ticks span:nth-child(3) { position: absolute; left: 50%; transform: translateX(-50%); }
+.ticks span:nth-child(4) { position: absolute; left: 75%; transform: translateX(-50%); }
 .empty { display: inline-block; width: 12px; height: 12px; background: #dfe4ec; }
 @media (max-width: 720px) { .panels { grid-template-columns: 1fr; } }
 .map-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
 .map-controls button, .map-controls select { font: inherit; }
 .empty.pending { background: #fff; outline: 1px solid #d5deeb; }
+.time-control { display: flex; align-items: center; gap: 6px; }

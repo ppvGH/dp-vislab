@@ -1,12 +1,19 @@
 """Contract and numerical checks for the installed Python package."""
 
+import gzip
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
 from dp_vislab import simulate
+from dp_vislab._core import _simulate_with_flip
 
-from dp_vislab.maps import first_turn_map
+from dp_vislab.maps import first_turn_map, iter_row_samples, map_metadata
+from dp_vislab.tiles import export_tiles
 
 
 class SimulateTests(unittest.TestCase):
@@ -25,6 +32,16 @@ class SimulateTests(unittest.TestCase):
         times, states = simulate([0.2, 0.0, 0.0, 0.0], dt=0.001, steps=1)
         self.assertEqual(times.dtype, np.dtype("float64"))
         self.assertEqual(states.dtype, np.dtype("float64"))
+
+    def test_simulate_uses_the_selected_precision(self):
+        """Keep float64 time labels and preserve the requested state dtype."""
+        initial = [0.2, 0.0, 0.0, 0.0]
+        times, states = simulate(initial, dt=0.001, steps=12, precision="float32")
+        self.assertEqual(states.dtype, np.dtype("float32"))
+        self.assertEqual(times.dtype, np.dtype("float64"))
+        np.testing.assert_array_equal(times, np.arange(13) * 0.001)
+        with self.assertRaises(ValueError):
+            simulate(initial, dt=0.01, steps=1, precision="float16")
 
     def test_first_row_preserves_the_initial_state(self):
         """The initial sample preserves the values and the column order."""
@@ -75,15 +92,116 @@ class SimulateTests(unittest.TestCase):
         energy = kinetic + potential
         self.assertLess(float(np.max(np.abs(energy - energy[0]))), 1e-8)
 
-class FirstTurnMapTests(unittest.TestCase):
-    def test_detects_the_first_full_turn_after_a_reversal(self):
-        """Catch missed or late flips after a reversal on either arm."""
+class FirstFlipMapTests(unittest.TestCase):
+    def test_detects_upright_crossings_on_either_arm(self):
+        """Record both crossing directions, including a flip before a reversal."""
         dt = 0.01
         result = first_turn_map(size=96, dt=dt, steps=1000)
-        turn_times = result["first_full_turn_s"]
+        self.assertEqual(result["flip_criterion"], "upright-crossing")
+        flip_times = result["first_flip_s"]
 
-        for row, column, expected in ((14, 63, 5.99), (88, 94, 3.86)):
+        for row, column, expected in ((14, 63, 5.56), (88, 94, 0.31), (0, 49, 0.23)):
             with self.subTest(row=row, column=column):
-                actual = turn_times[row][column]
-                self.assertIsNotNone(actual, "An arm completes a flip within 10 seconds")
+                actual = flip_times[row][column]
+                self.assertIsNotNone(actual, "An arm crosses the upward vertical within 10 seconds")
                 self.assertAlmostEqual(actual, expected, delta=dt)
+
+
+    def test_map_precision_and_time_step_match_playback(self):
+        """Read the same crossing from the map and trajectory for each setting."""
+        row, col = 88, 94
+        for precision in ("float32", "float64"):
+            for dt in (0.1, 0.01, 0.001):
+                with self.subTest(precision=precision, dt=dt):
+                    steps = round(0.6 / dt)
+                    result = first_turn_map(96, dt, steps, precision=precision)
+                    self.assertEqual((result["precision"], result["dt_s"]), (precision, dt))
+                    initial = (result["theta1_rad"][col], result["theta2_rad"][row], 0, 0)
+                    times, states, sample = _simulate_with_flip(initial, dt, steps, precision=precision)
+                    self.assertGreater(sample, 0)
+                    self.assertEqual(result["first_flip_s"][row][col], times[sample])
+                    self.assertEqual(states.dtype, np.dtype(precision))
+
+    def test_selected_trajectory_continues_after_the_first_flip(self):
+        """Keep the first flip sample and every subsequent state for animation."""
+        dt = 0.01
+        steps = 1000
+        spacing = 2 * np.pi / 96
+        initial = (-np.pi + (94 + 0.5) * spacing, -np.pi + (88 + 0.5) * spacing, 0.0, 0.0)
+        times, states, first_flip = _simulate_with_flip(initial, dt, steps)
+
+        self.assertAlmostEqual(first_flip * dt, 0.31, delta=dt)
+        self.assertEqual(len(states), steps + 1)
+        self.assertEqual(times[-1], steps * dt)
+        self.assertFalse(np.array_equal(states[first_flip], states[-1]))
+
+
+class CudaFlipMapTests(unittest.TestCase):
+    def test_batched_export_matches_progressive_samples(self):
+        """Keep exact first-flip samples after several device-only dispatches."""
+        try:
+            from dp_vislab._cuda import MapProgress, MapProgress32
+        except ImportError:
+            self.skipTest("The optional CUDA extension is not installed")
+        try:
+            progress = MapProgress(96, 0, 96, 0.01)
+        except RuntimeError as error:
+            if "CUDA state allocation failed" in str(error):
+                self.skipTest(str(error))
+            raise
+
+        for precision, map_type in (("float64", MapProgress), ("float32", MapProgress32)):
+            with self.subTest(precision=precision):
+                progressive = progress if precision == "float64" else map_type(96, 0, 96, 0.01)
+                progressive.advance(0)
+                progressive.advance(400)
+                expected = progressive.advance(600)
+                batched = map_type(96, 0, 96, 0.01)
+                np.testing.assert_array_equal(batched.advance_batched(1000, 71), expected)
+                metadata = map_metadata(96, 0.01, 1000, precision=precision)
+                rows = [samples for _, samples in iter_row_samples(metadata, "cuda")]
+                np.testing.assert_array_equal(np.concatenate(rows), expected)
+                self.assertEqual(expected[88, 94], 31)
+
+
+class FirstFlipTileTests(unittest.TestCase):
+    def test_tile_levels_preserve_sample_coordinates(self):
+        """Keep exact cell indices at full size and representative cells in the overview."""
+        samples = np.zeros((512, 512), dtype=np.int32)
+        samples[1, 1] = 15
+        samples[257, 259] = 123
+        with TemporaryDirectory() as work:
+            output = Path(work) / "tiles"
+            with patch("dp_vislab.tiles.iter_row_samples", return_value=[(0, samples)]):
+                export_tiles(512, 0.01, 7000, "cpu", output, lambda *_: None)
+
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["size"], manifest["steps"]), (512, 7000))
+            self.assertEqual((manifest["version"], manifest["flip_criterion"]), (3, "upright-crossing"))
+            self.assertEqual((manifest["precision"], manifest["sample_bytes"]), ("float64", 2))
+
+            def read_tile(level, row, col):
+                data = gzip.decompress((output / str(level) / f"{row}-{col}.bin.gz").read_bytes())
+                return np.frombuffer(data, dtype="<u2").reshape(256, 256)
+
+            overview = read_tile(256, 0, 0)
+            full = read_tile(512, 1, 1)
+            self.assertEqual(overview[0, 0], 15)
+            self.assertEqual(overview[128, 129], 123)
+            self.assertEqual(full[1, 3], 123)
+            self.assertEqual(full[1, 4], 0)
+
+
+    def test_fine_step_export_preserves_indices_above_uint16(self):
+        """Keep a late flip in a 70-second run with 0.001-second steps."""
+        samples = np.zeros((256, 256), dtype=np.int32)
+        samples[0, 0] = 69999
+        with TemporaryDirectory() as work:
+            output = Path(work) / "tiles"
+            with patch("dp_vislab.tiles.iter_row_samples", return_value=[(0, samples)]):
+                export_tiles(256, 0.001, 70000, "cpu", output, lambda *_: None, precision="float32")
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual((manifest["precision"], manifest["sample_bytes"]), ("float32", 4))
+            data = gzip.decompress((output / "256" / "0-0.bin.gz").read_bytes())
+            self.assertEqual(len(data), 256 * 256 * 4)
+            self.assertEqual(np.frombuffer(data, dtype="<u4")[0], 69999)
