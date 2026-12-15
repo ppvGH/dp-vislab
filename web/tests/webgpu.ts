@@ -1,5 +1,8 @@
 import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuTrajectory } from "../src/webgpu";
-import { decodeTileSamples, recenterSavedView, savedCell, savedOverview, type TileManifest } from "../src/saved-tiles";
+import {
+  decodeTileSamples, halfResolutionSample, halfResolutionView, recenterSavedView,
+  savedCell, savedOpening, savedOverview, type TileManifest,
+} from "../src/saved-tiles";
 import type { State } from "../src/trajectory";
 import { boxPosition, cellBounds, flipColors, mapPixel, panWindow, sampleRegion, zoomWindow } from "../src/map-view";
 
@@ -129,6 +132,18 @@ async function testScaling() {
   new DataView(wide).setUint32(0, 69999, true);
   const fine = { ...manifest, version: 3, precision: "float32", sample_bytes: 4, dt_s: 0.001, steps: 70000 } as const;
   check(decodeTileSamples(fine, wide)[0] === 69999, "A fine-step tile sample was truncated");
+  const opening = savedOpening(manifest);
+  const half = halfResolutionView(opening);
+  check(opening.level === 8192 && opening.size === 256, "The map did not open at native resolution");
+  check(half.level === 4096 && half.row * 2 === opening.row && half.col * 2 === opening.col
+    && half.size * 2 === opening.size, "The opening comparison covers different areas");
+  const edge = { level: 8192, row: 7935, col: 7936, size: 256 };
+  const edgeHalf = halfResolutionView(edge);
+  const edgeSamples = new Uint16Array(edgeHalf.size ** 2);
+  edgeSamples[128 * edgeHalf.size + 128] = 1234;
+  check(halfResolutionSample({ manifest, address: edgeHalf, samples: edgeSamples }, edge, { row: 255, col: 255 })
+    === 1234, "The 4K image shifted when the native view crossed a tile boundary");
+
   const overview = savedOverview(manifest);
   check(overview.size === 1024 && overview.level === 1024, "The full view lost its 1024-sample overview");
   const anchor = { row: 1023, col: 1023 };
