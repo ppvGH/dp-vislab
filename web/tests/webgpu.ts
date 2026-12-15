@@ -1,5 +1,5 @@
 import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuTrajectory } from "../src/webgpu";
-import { decodeTileSamples, tileCell, type TileManifest } from "../src/saved-tiles";
+import { decodeTileSamples, recenterSavedView, savedCell, savedOverview, type TileManifest } from "../src/saved-tiles";
 import type { State } from "../src/trajectory";
 import { boxPosition, cellBounds, flipColors, mapPixel, panWindow, sampleRegion, zoomWindow } from "../src/map-view";
 
@@ -129,8 +129,16 @@ async function testScaling() {
   new DataView(wide).setUint32(0, 69999, true);
   const fine = { ...manifest, version: 3, precision: "float32", sample_bytes: 4, dt_s: 0.001, steps: 70000 } as const;
   check(decodeTileSamples(fine, wide)[0] === 69999, "A fine-step tile sample was truncated");
-  const last = tileCell({ manifest, address: { level: 8192, row: 31, col: 31 }, samples: new Uint16Array() }, 255, 255);
-  check(last.row === 8191 && last.col === 8191, "The final tile does not reach the grid boundary");
+  const overview = savedOverview(manifest);
+  check(overview.size === 1024 && overview.level === 1024, "The full view lost its 1024-sample overview");
+  const anchor = { row: 1023, col: 1023 };
+  const lastOverviewCell = savedCell(manifest, overview, anchor);
+  check(lastOverviewCell.row === 8188 && lastOverviewCell.col === 8188, "An overview sample mapped to the wrong conditions");
+  const nativeCorner = recenterSavedView(overview, manifest.size, anchor);
+  const last = savedCell(manifest, nativeCorner, anchor);
+  check(last.row === 8191 && last.col === 8191, "The native view does not reach the grid boundary");
+  const center = recenterSavedView(overview, 2048, { row: 300, col: 700 });
+  check(center.row === 89 && center.col === 889, "Zoom did not preserve the selected center");
 }
 
 

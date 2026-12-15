@@ -7,7 +7,10 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { simulateTrajectory, type Precision } from "./trajectory";
 import { PendulumComparison, type PendulumTrack } from "./PendulumComparison";
 import { generateGpuMap, gpuSupport, previewSize, simulateGpuTrajectory, WEBGPU_PRECISION, type GpuMapFrame, type GpuSupport } from "./webgpu";
-import { FLIP_CRITERION, readManifest, readTile, tileCell, type SavedTile, type TileAddress } from "./saved-tiles";
+import {
+  FLIP_CRITERION, readManifest, readSavedView, recenterSavedView, savedCell, savedOverview,
+  type SavedAddress, type SavedView,
+} from "./saved-tiles";
 
 type MapData = {
   flip_criterion: typeof FLIP_CRITERION;
@@ -103,13 +106,13 @@ function angleAt(index: number, size: number, precision: Precision): number {
 export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
-  const [savedTile, setSavedTile] = useState<SavedTile | null>(null);
+  const [savedView, setSavedView] = useState<SavedView | null>(null);
   const [gridSize, setGridSize] = useState(512);
   const [duration, setDuration] = useState(10);
   const [timeStep, setTimeStep] = useState<number>(0.01);
   const [gpu, setGpu] = useState<GpuSupport | null>(null);
   const [running, setRunning] = useState(false);
-  const [loadingTile, setLoadingTile] = useState(false);
+  const [loadingSavedView, setLoadingSavedView] = useState(false);
   const [cell, setCell] = useState<Cell | null>(null);
   const [window, setWindow] = useState<MapWindow | null>(null);
   const [comparison, setComparison] = useState<{ id: number; tracks: PendulumTrack[] } | null>(null);
@@ -124,7 +127,7 @@ export default function App() {
   const comparisonId = useRef(0);
   const trajectoryRequest = useRef<AbortController | null>(null);
   const gpuRequest = useRef<AbortController | null>(null);
-  const tileRequest = useRef<AbortController | null>(null);
+  const savedRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const request = new AbortController();
@@ -136,14 +139,14 @@ export default function App() {
         throw new Error("The saved overview needs to be regenerated for the upright-crossing criterion.");
       }
       const manifest = await readManifest(request.signal).catch(() => null);
-      const tile = manifest
-        ? await readTile(manifest, { level: manifest.tile_size, row: 0, col: 0 }, request.signal).catch(() => null)
+      const saved = manifest
+        ? await readSavedView(manifest, savedOverview(manifest), request.signal).catch(() => null)
         : null;
       if (request.signal.aborted) return;
       setMap(snapshot);
-      if (tile) {
-        setSavedTile(tile);
-        if (tile.manifest.size === 8192) setGridSize(8192);
+      if (saved) {
+        setSavedView(saved);
+        if (saved.manifest.size === 8192) setGridSize(8192);
       }
     }
     void init().catch((reason) => {
@@ -158,29 +161,31 @@ export default function App() {
       request.abort();
       trajectoryRequest.current?.abort();
       gpuRequest.current?.abort();
-      tileRequest.current?.abort();
+      savedRequest.current?.abort();
     };
   }, []);
 
-  const tile = gpuMap ? null : savedTile;
+  const saved = gpuMap ? null : savedView;
+  const savedSelected = gridSize === 8192;
   const gridLimit = gpu?.gridLimit ?? 0;
-  const dt = gpuMap?.dt ?? tile?.manifest.dt_s ?? map?.dt_s ?? 0.01;
-  const savedPrecision = tile
-    ? tile.manifest.version === 3 ? tile.manifest.precision : "float64"
+  const dt = gpuMap?.dt ?? saved?.manifest.dt_s ?? map?.dt_s ?? 0.01;
+  const savedPrecision = saved
+    ? saved.manifest.version === 3 ? saved.manifest.precision : "float64"
     : map?.precision ?? "float64";
   const precision = gpuMap ? WEBGPU_PRECISION : savedPrecision;
   const timeDigits = Math.min(9, Math.max(2, Math.ceil(-Math.log10(dt))));
+  const savedHorizon = saved ? Number((saved.manifest.steps * dt).toPrecision(6)) : null;
   const steps = gpuMap?.steps ?? Math.min(
-    tile?.manifest.steps ?? map?.steps ?? 0, Math.round(duration / dt),
+    saved?.manifest.steps ?? map?.steps ?? 0, Math.round(duration / dt),
   );
-  const size = gpuMap?.size ?? tile?.manifest.tile_size ?? map?.theta1_rad.length ?? 0;
+  const size = gpuMap?.size ?? saved?.address.size ?? map?.theta1_rad.length ?? 0;
   const row = window?.row ?? 0;
   const col = window?.col ?? 0;
   const viewSize = window?.size ?? size;
   const fullSamples = gpuMap?.frame.fullFirstFlips;
-  const samples = fullSamples ?? gpuMap?.frame.firstFlips ?? tile?.samples;
+  const samples = fullSamples ?? gpuMap?.frame.firstFlips ?? saved?.samples;
   const sourceSize = gpuMap && !fullSamples ? previewSize(size) : size;
-  const pixels = Math.min(sourceSize, viewSize, 512);
+  const pixels = Math.min(sourceSize, viewSize, saved ? saved.address.size : 512);
   const horizon = Number((steps * dt).toPrecision(6));
   const pending = Boolean(gpuMap && gpuMap.frame.step < steps);
   const colors = useMemo(() => flipColors(steps), [steps]);
@@ -256,66 +261,66 @@ export default function App() {
     }
   }
 
-  async function changeTile(address: TileAddress) {
-    if (!tile) return;
-    tileRequest.current?.abort();
+  async function changeSavedView(address: SavedAddress) {
+    if (!saved) return;
+    savedRequest.current?.abort();
     const request = new AbortController();
-    tileRequest.current = request;
-    setLoadingTile(true);
+    savedRequest.current = request;
+    setLoadingSavedView(true);
     try {
-      const next = await readTile(tile.manifest, address, request.signal);
+      const next = await readSavedView(saved.manifest, address, request.signal);
       if (request.signal.aborted) return;
       clearSelection();
-      setSavedTile(next);
+      setSavedView(next);
       setWindow(null);
     } catch (reason) {
       if (!request.signal.aborted) setError(String(reason));
     } finally {
-      if (!request.signal.aborted) setLoadingTile(false);
+      if (!request.signal.aborted) setLoadingSavedView(false);
     }
   }
 
   const view = { row, col, size: viewSize };
 
   function zoomIn() {
-    if (running || loadingTile || viewSize <= MIN_WINDOW) return;
-    if (tile && tile.address.level < tile.manifest.size) {
-      const { address, manifest } = tile;
-      const point = cell ?? { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
-      void changeTile({
-        level: address.level * 2,
-        row: 2 * address.row + Math.floor(2 * point.row / manifest.tile_size),
-        col: 2 * address.col + Math.floor(2 * point.col / manifest.tile_size),
-      });
+    if (running || loadingSavedView || viewSize <= MIN_WINDOW) return;
+    if (saved && saved.address.level < saved.manifest.size) {
+      zoomSavedTo(saved.address.level * 2, cell);
       return;
     }
     setWindow(zoomWindow(view, size, cell, false));
   }
 
   function zoomOut() {
-    if (running || loadingTile) return;
+    if (running || loadingSavedView) return;
     if (window) {
       setWindow(viewSize * 2 >= size ? null : zoomWindow(view, size, null, true));
-    } else if (tile && tile.address.level > tile.manifest.tile_size) {
-      const { address } = tile;
-      void changeTile({ level: address.level / 2, row: Math.floor(address.row / 2), col: Math.floor(address.col / 2) });
+    } else if (saved && saved.address.level > saved.address.size) {
+      zoomSavedTo(saved.address.level / 2);
     }
   }
 
+  function zoomSavedTo(level: number, anchor: Cell | null = null) {
+    if (!saved) return;
+    const center = { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
+    void changeSavedView(recenterSavedView(saved.address, level, anchor ?? center));
+  }
+
   function resetZoom() {
+    if (loadingSavedView) return;
     setWindow(null);
-    if (tile && tile.address.level > tile.manifest.tile_size) {
-      void changeTile({ level: tile.manifest.tile_size, row: 0, col: 0 });
+    if (saved && saved.address.level > saved.address.size) {
+      void changeSavedView(savedOverview(saved.manifest));
     }
   }
 
   function anglesAt({ row, col }: Cell): [number, number] {
     if (gpuMap) return [angleAt(col, size, precision), angleAt(row, size, precision)];
-    if (tile) {
-      const sampled = tileCell(tile, row, col);
+    if (saved) {
+      const sampled = savedCell(saved.manifest, saved.address, { row, col });
       return [
-        angleAt(sampled.col, tile.manifest.size, precision),
-        angleAt(sampled.row, tile.manifest.size, precision),
+        angleAt(sampled.col, saved.manifest.size, precision),
+        angleAt(sampled.row, saved.manifest.size, precision),
       ];
     }
     return [map!.theta1_rad[col], map!.theta2_rad[row]];
@@ -335,7 +340,7 @@ export default function App() {
 
     const request = new AbortController();
     trajectoryRequest.current = request;
-    const omega = tile ? [0, 0] as const : map.initial_angular_velocities_rad_per_s;
+    const omega = saved ? [0, 0] as const : map.initial_angular_velocities_rad_per_s;
     const tracks = points.map(async (point): Promise<PendulumTrack> => {
       const angles = anglesAt(point);
       const trajectory = gpuMap
@@ -369,20 +374,20 @@ export default function App() {
   }
 
   function panMap(rows: number, cols: number) {
-    if (running || loadingTile) return;
+    if (running || loadingSavedView) return;
     if (window) {
       setWindow(panWindow(view, size, rows, cols));
-    } else if (tile && tile.address.level > tile.manifest.tile_size) {
-      const { address, manifest } = tile;
-      const limit = address.level / manifest.tile_size - 1;
-      const move = (value: number, delta: number) => Math.min(limit, Math.max(0, value + Math.sign(delta)));
-      const next = { level: address.level, row: move(address.row, rows), col: move(address.col, cols) };
-      if (next.row !== address.row || next.col !== address.col) void changeTile(next);
+    } else if (saved && saved.address.level > saved.address.size) {
+      const { address } = saved;
+      const next = panWindow(address, address.level, rows, cols);
+      if (next.row !== address.row || next.col !== address.col) {
+        void changeSavedView({ ...next, level: address.level });
+      }
     }
   }
 
   function beginGesture(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.button !== 0 || !event.isPrimary || loadingTile || !pixels) return;
+    if (event.button !== 0 || !event.isPrimary || loadingSavedView || !pixels) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     gesture.current = {
       id: event.pointerId, pixel: pixelAt(event), x: event.clientX, y: event.clientY,
@@ -451,13 +456,12 @@ export default function App() {
     return <main><p role={error ? "alert" : "status"}>{error || "Loading map…"}</p></main>;
   }
 
-  const savedSelected = gridSize === 8192;
   const canGenerate = !savedSelected && gridSize <= gridLimit;
   const remaining = gpuMap?.remaining;
   const adapter = gpuMap?.frame.adapterName ?? gpu?.adapterName;
   const region = draftBox ?? box;
   const regionStyle = region ? boxPosition(region, view) : null;
-  const canPan = Boolean(window || (tile && tile.address.level > tile.manifest.tile_size));
+  const canPan = Boolean(window || (saved && saved.address.level > saved.address.size));
 
   return (
     <main>
@@ -487,29 +491,37 @@ export default function App() {
               Duration <input type="range" min="10" max="70" step="1" value={duration} disabled={running}
                 onChange={(event) => changeDuration(Number(event.target.value))} /> {duration} s
             </label>
-            <button type="button" className="primary" disabled={running || loadingTile || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
+            <button type="button" className="primary" disabled={running || loadingSavedView || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
             {running && <button type="button" className="stop" onClick={stopGeneration}>Stop generation</button>}
             {gpuMap && <button type="button" onClick={showSavedMap}>Saved map</button>}
           </div>
           <div className="map-toolbar" role="group" aria-label="Map controls">
             <button type="button" aria-pressed={dragMode === "select" || !canPan} onClick={() => setDragMode("select")}>Select</button>
-            <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running || loadingTile}>Pan</button>
+            <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running || loadingSavedView}>Pan</button>
             <label>
               Pendulums{" "}
               <select value={regionCount} onChange={(event) => setRegionCount(Number(event.target.value))}>
                 {PENDULUM_COUNTS.map((count) => <option key={count}>{count}</option>)}
               </select>
             </label>
-            <button type="button" disabled={running || loadingTile || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
-            <button type="button" disabled={running || loadingTile || !canPan} onClick={zoomOut}>Zoom out</button>
-            <button type="button" disabled={running || loadingTile || !canPan} onClick={resetZoom}>Reset zoom</button>
+            <button type="button" disabled={running || loadingSavedView || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
+            <button type="button" disabled={running || loadingSavedView || !canPan} onClick={zoomOut}>Zoom out</button>
+            <button type="button" disabled={running || loadingSavedView || !canPan} onClick={resetZoom}>Reset zoom</button>
+            {saved && saved.address.level < saved.manifest.size && (
+              <button type="button" disabled={loadingSavedView} onClick={() => zoomSavedTo(saved.manifest.size, cell)}>Native detail</button>
+            )}
           </div>
           <p>WebGPU · {WEBGPU_PRECISION} · {adapter ?? (gpu ? "Unavailable" : "Detecting adapter…")}</p>
           <p>{gpuMap ? "Live map" : "Saved map"} · {precision} · Δt {dt} s</p>
           {gpuMap && <p>Simulated time {(gpuMap.frame.step * dt).toFixed(timeDigits)} / {horizon} s</p>}
           {remaining != null && running && pending && <p>Estimated remaining time {formatEta(remaining)}</p>}
-          {tile && <p>Saved {tile.manifest.size} × {tile.manifest.size} map · Zoom level {tile.address.level} · {horizon} s</p>}
-          {savedSelected && !tile && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
+          {saved && <p>
+            Saved {saved.manifest.size} × {saved.manifest.size} map · {savedHorizon} s stored<br />
+            {saved.address.level === saved.manifest.size
+              ? `Native resolution · ${viewSize} × ${viewSize} cells in view`
+              : `View · ${viewSize} × ${viewSize} samples · Every ${saved.manifest.size / saved.address.level}th cell per axis`}
+          </p>}
+          {savedSelected && !saved && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
           {!savedSelected && gridLimit > 0 && !canGenerate && <p>This grid exceeds the WebGPU device's storage limit.</p>}
           <div className="map-frame">
             <canvas
