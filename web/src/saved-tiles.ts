@@ -1,4 +1,3 @@
-import { panWindow, type Cell, type MapWindow } from "./map-view";
 import type { Precision } from "./trajectory";
 
 export const FLIP_CRITERION = "upright-crossing";
@@ -15,28 +14,8 @@ export type TileManifest = {
   | { version: 3; precision: Precision; sample_bytes: 2 | 4 }
 );
 
-const OVERVIEW_SIZE = 1024;
-
-type TileAddress = { level: number; row: number; col: number };
-export type SavedAddress = MapWindow & { level: number };
-export type SavedView = {
-  manifest: TileManifest;
-  address: SavedAddress;
-  samples: Uint16Array | Uint32Array;
-};
-
-export function savedOverview(manifest: TileManifest): SavedAddress {
-  const size = Math.min(manifest.size, OVERVIEW_SIZE);
-  return { level: size, row: 0, col: 0, size };
-}
-
-export function recenterSavedView(address: SavedAddress, level: number, anchor: Cell): SavedAddress {
-  const scale = level / address.level;
-  const origin = (start: number, point: number) => Math.floor((start + point + 0.5) * scale - address.size / 2);
-  const view = panWindow({ row: 0, col: 0, size: address.size }, level,
-    origin(address.row, anchor.row), origin(address.col, anchor.col));
-  return { ...view, level };
-}
+export type GridSamples = Uint16Array | Uint32Array;
+const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 function sampleBytes(manifest: TileManifest): 2 | 4 {
   return manifest.version === 2 ? 2 : manifest.sample_bytes;
@@ -60,10 +39,12 @@ export async function readManifest(signal: AbortSignal): Promise<TileManifest | 
   return manifest;
 }
 
-export function decodeTileSamples(manifest: TileManifest, bytes: ArrayBuffer): SavedView["samples"] {
+export function decodeTileSamples(manifest: TileManifest, bytes: ArrayBuffer): GridSamples {
   const count = manifest.tile_size ** 2;
   const width = sampleBytes(manifest);
   if (bytes.byteLength !== count * width) throw new Error("The saved map tile has the wrong length.");
+  if (littleEndian) return width === 4 ? new Uint32Array(bytes) : new Uint16Array(bytes);
+
   const view = new DataView(bytes);
   if (width === 4) {
     return Uint32Array.from({ length: count }, (_, index) => view.getUint32(index * width, true));
@@ -72,10 +53,9 @@ export function decodeTileSamples(manifest: TileManifest, bytes: ArrayBuffer): S
 }
 
 async function readTile(
-  manifest: TileManifest, address: TileAddress, signal: AbortSignal,
-): Promise<SavedView["samples"]> {
-  const { level, row, col } = address;
-  const response = await fetch(tileRoot + level + "/" + row + "-" + col + ".bin.gz", { signal });
+  manifest: TileManifest, row: number, col: number, signal: AbortSignal,
+): Promise<GridSamples> {
+  const response = await fetch(tileRoot + manifest.size + "/" + row + "-" + col + ".bin.gz", { signal });
   if (!response.ok) throw new Error("Could not load the saved map tile (" + response.status + ").");
   let bytes = await response.arrayBuffer();
   const header = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2));
@@ -88,43 +68,32 @@ async function readTile(
   return decodeTileSamples(manifest, bytes);
 }
 
-export async function readSavedView(
-  manifest: TileManifest, address: SavedAddress, signal: AbortSignal,
-): Promise<SavedView> {
-  const { tile_size: tileSize } = manifest;
-  const { level, row: startRow, col: startCol, size } = address;
-  const endRow = startRow + size;
-  const endCol = startCol + size;
+export async function readNativeGrid(
+  manifest: TileManifest, onRows: (samples: GridSamples, readyRows: number) => void,
+): Promise<void> {
+  const { size, tile_size: tileSize } = manifest;
+  const side = size / tileSize;
   const samples = sampleBytes(manifest) === 2 ? new Uint16Array(size ** 2) : new Uint32Array(size ** 2);
-  const transfers: Promise<void>[] = [];
+  const request = new AbortController();
 
   async function copyTile(row: number, col: number) {
-    const tile = await readTile(manifest, { level, row, col }, signal);
+    const load = () => readTile(manifest, row, col, request.signal);
+    const tile = await load().catch(() => load());
     const top = row * tileSize;
     const left = col * tileSize;
-    const firstCol = Math.max(startCol, left);
-    const width = Math.min(endCol, left + tileSize) - firstCol;
-    for (let y = Math.max(startRow, top); y < Math.min(endRow, top + tileSize); y++) {
-      const first = (y - top) * tileSize + firstCol - left;
-      const destination = (y - startRow) * size + firstCol - startCol;
-      samples.set(tile.subarray(first, first + width), destination);
+    for (let y = 0; y < tileSize; y++) {
+      const start = y * tileSize;
+      samples.set(tile.subarray(start, start + tileSize), (top + y) * size + left);
     }
   }
 
-  for (let row = Math.floor(startRow / tileSize); row * tileSize < endRow; row++) {
-    for (let col = Math.floor(startCol / tileSize); col * tileSize < endCol; col++) {
-      transfers.push(copyTile(row, col));
+  try {
+    for (let row = 0; row < side; row++) {
+      await Promise.all(Array.from({ length: side }, (_, col) => copyTile(row, col)));
+      onRows(samples, (row + 1) * tileSize);
     }
+  } catch (error) {
+    request.abort();
+    throw error;
   }
-  await Promise.all(transfers);
-  return { manifest, address, samples };
-}
-
-export function savedCell(manifest: TileManifest, address: SavedAddress, { row, col }: Cell): Cell {
-  const stride = manifest.size / address.level;
-  const offset = Math.floor(stride / 2);
-  return {
-    row: (address.row + row) * stride + offset,
-    col: (address.col + col) * stride + offset,
-  };
 }

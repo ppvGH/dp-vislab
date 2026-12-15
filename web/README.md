@@ -39,8 +39,7 @@ Each card shows its initial angles and the time of its first flip.
 
 Use **Zoom in**, **Zoom out**, and **Reset zoom** to change the view.
 When zoomed in, switch to **Pan** and drag the map or focus it and use the
-arrow keys. On saved maps, panning loads the tiles needed at the current
-level.
+arrow keys. On saved maps, panning reuses the loaded native grid.
 
 ## Choose a GPU on Windows
 
@@ -109,12 +108,16 @@ Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
 **Reset zoom** to return to a wider view. The same controls work on the
 saved JSON snapshot and on the tile pyramid.
 
-The **8,192 × 8,192** option opens the whole map with 1,024 × 1,024 samples
-assembled from sixteen tiles. The view label shows how many original cells
-separate adjacent samples. Use **Zoom in** for finer sampling or choose
-**Native detail** to go straight to the original grid spacing around the
-selected point or the center. From a Python environment with dp-vislab built
-with CUDA, generate a 70-second dataset from the repository root.
+The **8,192 × 8,192** option opens the whole map from the native grid. A
+web worker loads the native tiles and paints each completed strip. Every
+cell contributes to the display through an area-weighted average of the
+colors under each screen pixel. The first load transfers about 20 MB of
+compressed tiles for the published map. Zooming and panning reuse the same
+data. **Native detail** zooms to one cell per display pixel around the
+selected point or the center. The duration slider recolors the same data.
+
+From a Python environment with dp-vislab built with CUDA, generate a
+70-second dataset from the repository root.
 
 ```console
 dp-vislab map --backend cuda --precision float32 --dt 0.01 --size 8192 --seconds 70 --tiles web/public/flip-tiles-upright
@@ -126,11 +129,10 @@ precision, and bytes per sample. A 70-second run at 0.001 s uses 32-bit
 sample indices to preserve flips after step 65,535. The viewer also reads
 existing version-2 tiles as float64 maps with 16-bit indices. The index
 width stores the flip sample. The precision setting controls the RK4
-arithmetic. The viewer loads the tiles that cover the visible area. Click
-a cell and use **Zoom in** to center the view on it. Use **Zoom out** to
-return to a wider area.
+arithmetic. Click a cell and use **Zoom in** to center the view on it.
+Use **Zoom out** to return to a wider area.
 
-In preview, check the 1,024-sample overview, open **Native detail**,
+In preview, wait for the full native grid to load, open **Native detail**,
 adjust the slider, and generate a smaller live grid. When deploying the
 high-resolution dataset, include the generated `web/public/flip-tiles-upright`
 directory in the commit. The website can use the small saved JSON snapshot

@@ -7,10 +7,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerE
 import { simulateTrajectory, type Precision } from "./trajectory";
 import { PendulumComparison, type PendulumTrack } from "./PendulumComparison";
 import { generateGpuMap, gpuSupport, previewSize, simulateGpuTrajectory, WEBGPU_PRECISION, type GpuMapFrame, type GpuSupport } from "./webgpu";
-import {
-  FLIP_CRITERION, readManifest, readSavedView, recenterSavedView, savedCell, savedOverview,
-  type SavedAddress, type SavedView,
-} from "./saved-tiles";
+import { FLIP_CRITERION, readManifest, type TileManifest } from "./saved-tiles";
+import type { SavedMapEvent, SavedMapRequest } from "./saved-raster";
 
 type MapData = {
   flip_criterion: typeof FLIP_CRITERION;
@@ -106,13 +104,16 @@ function angleAt(index: number, size: number, precision: Precision): number {
 export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
-  const [savedView, setSavedView] = useState<SavedView | null>(null);
+  const [savedManifest, setSavedManifest] = useState<TileManifest | null>(null);
   const [gridSize, setGridSize] = useState(512);
   const [duration, setDuration] = useState(10);
   const [timeStep, setTimeStep] = useState<number>(0.01);
   const [gpu, setGpu] = useState<GpuSupport | null>(null);
   const [running, setRunning] = useState(false);
-  const [loadingSavedView, setLoadingSavedView] = useState(false);
+  const [loadedRows, setLoadedRows] = useState(0);
+  const [savedError, setSavedError] = useState("");
+  const [downloadAttempt, setDownloadAttempt] = useState(0);
+  const [screenPixels, setScreenPixels] = useState(512);
   const [cell, setCell] = useState<Cell | null>(null);
   const [window, setWindow] = useState<MapWindow | null>(null);
   const [comparison, setComparison] = useState<{ id: number; tracks: PendulumTrack[] } | null>(null);
@@ -127,7 +128,8 @@ export default function App() {
   const comparisonId = useRef(0);
   const trajectoryRequest = useRef<AbortController | null>(null);
   const gpuRequest = useRef<AbortController | null>(null);
-  const savedRequest = useRef<AbortController | null>(null);
+  const savedWorker = useRef<Worker | null>(null);
+  const rasterId = useRef(0);
 
   useEffect(() => {
     const request = new AbortController();
@@ -139,15 +141,10 @@ export default function App() {
         throw new Error("The saved overview needs to be regenerated for the upright-crossing criterion.");
       }
       const manifest = await readManifest(request.signal).catch(() => null);
-      const saved = manifest
-        ? await readSavedView(manifest, savedOverview(manifest), request.signal).catch(() => null)
-        : null;
       if (request.signal.aborted) return;
       setMap(snapshot);
-      if (saved) {
-        setSavedView(saved);
-        if (saved.manifest.size === 8192) setGridSize(8192);
-      }
+      setSavedManifest(manifest);
+      if (manifest?.size === 8192) setGridSize(8192);
     }
     void init().catch((reason) => {
       if (!request.signal.aborted) setError(String(reason));
@@ -161,44 +158,104 @@ export default function App() {
       request.abort();
       trajectoryRequest.current?.abort();
       gpuRequest.current?.abort();
-      savedRequest.current?.abort();
     };
   }, []);
 
-  const saved = gpuMap ? null : savedView;
+  const saved = gpuMap ? null : savedManifest;
   const savedSelected = gridSize === 8192;
   const gridLimit = gpu?.gridLimit ?? 0;
-  const dt = gpuMap?.dt ?? saved?.manifest.dt_s ?? map?.dt_s ?? 0.01;
+  const dt = gpuMap?.dt ?? saved?.dt_s ?? map?.dt_s ?? 0.01;
   const savedPrecision = saved
-    ? saved.manifest.version === 3 ? saved.manifest.precision : "float64"
+    ? saved.version === 3 ? saved.precision : "float64"
     : map?.precision ?? "float64";
   const precision = gpuMap ? WEBGPU_PRECISION : savedPrecision;
   const timeDigits = Math.min(9, Math.max(2, Math.ceil(-Math.log10(dt))));
-  const savedHorizon = saved ? Number((saved.manifest.steps * dt).toPrecision(6)) : null;
+  const savedHorizon = saved ? Number((saved.steps * dt).toPrecision(6)) : null;
   const steps = gpuMap?.steps ?? Math.min(
-    saved?.manifest.steps ?? map?.steps ?? 0, Math.round(duration / dt),
+    saved?.steps ?? map?.steps ?? 0, Math.round(duration / dt),
   );
-  const size = gpuMap?.size ?? saved?.address.size ?? map?.theta1_rad.length ?? 0;
+  const size = gpuMap?.size ?? saved?.size ?? map?.theta1_rad.length ?? 0;
   const row = window?.row ?? 0;
   const col = window?.col ?? 0;
   const viewSize = window?.size ?? size;
   const fullSamples = gpuMap?.frame.fullFirstFlips;
-  const samples = fullSamples ?? gpuMap?.frame.firstFlips ?? saved?.samples;
+  const samples = fullSamples ?? gpuMap?.frame.firstFlips;
   const sourceSize = gpuMap && !fullSamples ? previewSize(size) : size;
-  const pixels = Math.min(sourceSize, viewSize, saved ? saved.address.size : 512);
+  const pixels = Math.min(sourceSize, viewSize, saved ? screenPixels : 512);
   const horizon = Number((steps * dt).toPrecision(6));
   const pending = Boolean(gpuMap && gpuMap.frame.step < steps);
   const colors = useMemo(() => flipColors(steps), [steps]);
 
   useEffect(() => {
+    if (!savedManifest) return;
+
+    const worker = new Worker(new URL("./saved-map.worker.ts", import.meta.url), { type: "module" });
+    savedWorker.current = worker;
+    worker.onmessage = ({ data }: MessageEvent<SavedMapEvent>) => {
+      if (data.type === "progress") {
+        setLoadedRows(data.rows);
+      } else if (data.type === "error") {
+        setSavedError(data.message);
+      } else if (data.id === rasterId.current) {
+        const ctx = mapCanvas.current?.getContext("2d");
+        const image = new ImageData(new Uint8ClampedArray(data.buffer), data.width, data.height);
+        ctx?.putImageData(image, 0, data.top);
+      }
+    };
+    worker.onerror = (event) => setSavedError(event.message || "The saved map worker stopped.");
+    worker.postMessage({ type: "load", manifest: savedManifest } satisfies SavedMapRequest);
+    return () => {
+      worker.terminate();
+      savedWorker.current = null;
+    };
+  }, [savedManifest, downloadAttempt]);
+
+  useEffect(() => {
     const canvas = mapCanvas.current;
-    if (!map || !canvas) return;
+    if (!saved || !canvas) return;
+    function measure() {
+      const width = Math.round(canvas!.getBoundingClientRect().width * globalThis.devicePixelRatio);
+      setScreenPixels(Math.max(1, width));
+    }
+    function watchResolution() {
+      const query = globalThis.matchMedia(`(resolution: ${globalThis.devicePixelRatio}dppx)`);
+      query.addEventListener("change", resolutionChanged, { once: true });
+      return query;
+    }
+    function resolutionChanged() {
+      resolution = watchResolution();
+      measure();
+    }
+    let resolution = watchResolution();
+    const observer = new ResizeObserver(measure);
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      resolution.removeEventListener("change", resolutionChanged);
+    };
+  }, [saved]);
+
+  useEffect(() => {
+    const canvas = mapCanvas.current;
+    if (!saved || !canvas || !pixels) return;
+    const ctx = canvas.getContext("2d");
+    ctx?.clearRect(0, 0, pixels, pixels);
+    const id = ++rasterId.current;
+    savedWorker.current?.postMessage({
+      type: "render", id, view: { row, col, size: viewSize }, pixels, steps,
+    } satisfies SavedMapRequest);
+    return () => { rasterId.current = id + 1; };
+  }, [saved, downloadAttempt, row, col, viewSize, pixels, steps]);
+
+  useEffect(() => {
+    const canvas = mapCanvas.current;
+    if (!map || !canvas || saved) return;
     drawMap(canvas, { row, col, size: viewSize }, colors, (point) => {
       if (samples) return samples[sampledIndex(point, size, sourceSize)];
       const time = map.first_flip_s[point.row][point.col];
       return time === null ? 0 : Math.round(time / dt);
     }, steps, pending, box ? null : cell);
-  }, [map, samples, size, sourceSize, row, col, viewSize, colors, steps, dt, pending, cell, box]);
+  }, [map, saved, samples, size, sourceSize, row, col, viewSize, colors, steps, dt, pending, cell, box]);
 
   function clearSelection() {
     trajectoryRequest.current?.abort();
@@ -261,68 +318,35 @@ export default function App() {
     }
   }
 
-  async function changeSavedView(address: SavedAddress) {
-    if (!saved) return;
-    savedRequest.current?.abort();
-    const request = new AbortController();
-    savedRequest.current = request;
-    setLoadingSavedView(true);
-    try {
-      const next = await readSavedView(saved.manifest, address, request.signal);
-      if (request.signal.aborted) return;
-      clearSelection();
-      setSavedView(next);
-      setWindow(null);
-    } catch (reason) {
-      if (!request.signal.aborted) setError(String(reason));
-    } finally {
-      if (!request.signal.aborted) setLoadingSavedView(false);
-    }
-  }
-
   const view = { row, col, size: viewSize };
 
   function zoomIn() {
-    if (running || loadingSavedView || viewSize <= MIN_WINDOW) return;
-    if (saved && saved.address.level < saved.manifest.size) {
-      zoomSavedTo(saved.address.level * 2, cell);
-      return;
-    }
+    if (running || viewSize <= MIN_WINDOW) return;
     setWindow(zoomWindow(view, size, cell, false));
   }
 
   function zoomOut() {
-    if (running || loadingSavedView) return;
-    if (window) {
-      setWindow(viewSize * 2 >= size ? null : zoomWindow(view, size, null, true));
-    } else if (saved && saved.address.level > saved.address.size) {
-      zoomSavedTo(saved.address.level / 2);
-    }
+    if (!running && window) setWindow(viewSize * 2 >= size ? null : zoomWindow(view, size, null, true));
   }
 
-  function zoomSavedTo(level: number, anchor: Cell | null = null) {
-    if (!saved) return;
-    const center = { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
-    void changeSavedView(recenterSavedView(saved.address, level, anchor ?? center));
+  function nativeDetail() {
+    const center = cell ?? { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
+    const extent = Math.floor(pixels / 2);
+    setWindow(panWindow({ row: 0, col: 0, size: pixels }, size, center.row - extent, center.col - extent));
   }
 
   function resetZoom() {
-    if (loadingSavedView) return;
     setWindow(null);
-    if (saved && saved.address.level > saved.address.size) {
-      void changeSavedView(savedOverview(saved.manifest));
-    }
+  }
+
+  function retrySavedMap() {
+    setLoadedRows(0);
+    setSavedError("");
+    setDownloadAttempt((attempt) => attempt + 1);
   }
 
   function anglesAt({ row, col }: Cell): [number, number] {
-    if (gpuMap) return [angleAt(col, size, precision), angleAt(row, size, precision)];
-    if (saved) {
-      const sampled = savedCell(saved.manifest, saved.address, { row, col });
-      return [
-        angleAt(sampled.col, saved.manifest.size, precision),
-        angleAt(sampled.row, saved.manifest.size, precision),
-      ];
-    }
+    if (gpuMap || saved) return [angleAt(col, size, precision), angleAt(row, size, precision)];
     return [map!.theta1_rad[col], map!.theta2_rad[row]];
   }
 
@@ -374,20 +398,11 @@ export default function App() {
   }
 
   function panMap(rows: number, cols: number) {
-    if (running || loadingSavedView) return;
-    if (window) {
-      setWindow(panWindow(view, size, rows, cols));
-    } else if (saved && saved.address.level > saved.address.size) {
-      const { address } = saved;
-      const next = panWindow(address, address.level, rows, cols);
-      if (next.row !== address.row || next.col !== address.col) {
-        void changeSavedView({ ...next, level: address.level });
-      }
-    }
+    if (!running && window) setWindow(panWindow(view, size, rows, cols));
   }
 
   function beginGesture(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.button !== 0 || !event.isPrimary || loadingSavedView || !pixels) return;
+    if (event.button !== 0 || !event.isPrimary || !pixels) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     gesture.current = {
       id: event.pointerId, pixel: pixelAt(event), x: event.clientX, y: event.clientY,
@@ -459,9 +474,12 @@ export default function App() {
   const canGenerate = !savedSelected && gridSize <= gridLimit;
   const remaining = gpuMap?.remaining;
   const adapter = gpuMap?.frame.adapterName ?? gpu?.adapterName;
+  const point = saved ? cell : null;
   const region = draftBox ?? box;
-  const regionStyle = region ? boxPosition(region, view) : null;
-  const canPan = Boolean(window || (saved && saved.address.level > saved.address.size));
+  const marked = region ?? (point && cellBounds(point, point));
+  const regionStyle = marked ? boxPosition(marked, view) : null;
+  const canPan = Boolean(window);
+  const accumulating = Boolean(saved && loadedRows < saved.size);
 
   return (
     <main>
@@ -491,42 +509,44 @@ export default function App() {
               Duration <input type="range" min="10" max="70" step="1" value={duration} disabled={running}
                 onChange={(event) => changeDuration(Number(event.target.value))} /> {duration} s
             </label>
-            <button type="button" className="primary" disabled={running || loadingSavedView || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
+            <button type="button" className="primary" disabled={running || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
             {running && <button type="button" className="stop" onClick={stopGeneration}>Stop generation</button>}
             {gpuMap && <button type="button" onClick={showSavedMap}>Saved map</button>}
           </div>
           <div className="map-toolbar" role="group" aria-label="Map controls">
             <button type="button" aria-pressed={dragMode === "select" || !canPan} onClick={() => setDragMode("select")}>Select</button>
-            <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running || loadingSavedView}>Pan</button>
+            <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running}>Pan</button>
             <label>
               Pendulums{" "}
               <select value={regionCount} onChange={(event) => setRegionCount(Number(event.target.value))}>
                 {PENDULUM_COUNTS.map((count) => <option key={count}>{count}</option>)}
               </select>
             </label>
-            <button type="button" disabled={running || loadingSavedView || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
-            <button type="button" disabled={running || loadingSavedView || !canPan} onClick={zoomOut}>Zoom out</button>
-            <button type="button" disabled={running || loadingSavedView || !canPan} onClick={resetZoom}>Reset zoom</button>
-            {saved && saved.address.level < saved.manifest.size && (
-              <button type="button" disabled={loadingSavedView} onClick={() => zoomSavedTo(saved.manifest.size, cell)}>Native detail</button>
-            )}
+            <button type="button" disabled={running || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
+            <button type="button" disabled={running || !canPan} onClick={zoomOut}>Zoom out</button>
+            <button type="button" disabled={running || !canPan} onClick={resetZoom}>Reset zoom</button>
+            {saved && viewSize > pixels && <button type="button" onClick={nativeDetail}>Native detail</button>}
           </div>
           <p>WebGPU · {WEBGPU_PRECISION} · {adapter ?? (gpu ? "Unavailable" : "Detecting adapter…")}</p>
           <p>{gpuMap ? "Live map" : "Saved map"} · {precision} · Δt {dt} s</p>
           {gpuMap && <p>Simulated time {(gpuMap.frame.step * dt).toFixed(timeDigits)} / {horizon} s</p>}
           {remaining != null && running && pending && <p>Estimated remaining time {formatEta(remaining)}</p>}
           {saved && <p>
-            Saved {saved.manifest.size} × {saved.manifest.size} map · {savedHorizon} s stored<br />
-            {saved.address.level === saved.manifest.size
-              ? `Native resolution · ${viewSize} × ${viewSize} cells in view`
-              : `View · ${viewSize} × ${viewSize} samples · Every ${saved.manifest.size / saved.address.level}th cell per axis`}
+            Saved {saved.size} × {saved.size} map · {savedHorizon} s stored<br />
+            {viewSize === pixels ? "One cell per pixel" : "Area-averaged display"} · {viewSize} × {viewSize} cells in view
+          </p>}
+          {saved && accumulating && !savedError && <p role="status">
+            Loading native grid · {Math.floor(100 * loadedRows / saved.size)}%
+          </p>}
+          {saved && savedError && <p role="alert">
+            Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
           </p>}
           {savedSelected && !saved && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
           {!savedSelected && gridLimit > 0 && !canGenerate && <p>This grid exceeds the WebGPU device's storage limit.</p>}
           <div className="map-frame">
             <canvas
               ref={mapCanvas}
-              className={"map " + (dragMode === "pan" && canPan ? "pan" : "")}
+              className={"map " + (saved && viewSize > pixels ? "averaged " : "") + (dragMode === "pan" && canPan ? "pan" : "")}
               width={pixels}
               height={pixels}
               tabIndex={0}
@@ -539,7 +559,7 @@ export default function App() {
               aria-label="First-flip map"
               aria-describedby="map-instructions"
             />
-            {regionStyle && <div className="region-box" style={regionStyle} />}
+            {regionStyle && <div className={region ? "region-box" : "region-box point"} style={regionStyle} />}
           </div>
           <p id="map-instructions" className="map-hint">
             Click a cell or drag a region to compare. Use Pan or the arrow keys to navigate a zoomed map.
