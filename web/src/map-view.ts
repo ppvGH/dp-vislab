@@ -3,6 +3,10 @@ export type MapWindow = Cell & { size: number };
 
 const PALETTE = [0x440154, 0x3b528b, 0x21918c, 0x5ec962, 0xfde725];
 export const MIN_WINDOW = 8;
+export const REGION_VIEW_SIDE = 212;
+export const REGION_SIDE = 104;
+export const REGION_PADDING = 2;
+export const REGION_SAMPLE_SIDE = 26;
 export const COLOR_SCALE = "linear-gradient(to right, "
   + PALETTE.map((color) => "#" + color.toString(16).padStart(6, "0")).join(", ") + ")";
 
@@ -54,21 +58,22 @@ export function cellBounds(first: Cell, last: Cell): CellBounds {
   };
 }
 
-export function sampleRegion(bounds: CellBounds, limit: number): Cell[] {
+export type RegionGrid = { bounds: CellBounds; cells: Cell[]; rows: number; columns: number };
+
+export function sampleRegion(bounds: CellBounds, density: number): RegionGrid {
   const height = bounds.maxRow - bounds.minRow + 1;
   const width = bounds.maxCol - bounds.minCol + 1;
-  const count = Math.min(limit, height * width);
-  const rows = Math.min(count, height, Math.max(Math.ceil(count / width), Math.round(Math.sqrt(count * height / width))));
+  const rows = Math.min(height, density);
+  const columns = Math.min(width, density);
   const cells: Cell[] = [];
   for (let i = 0; i < rows; i++) {
     const row = bounds.maxRow - Math.floor((i + 0.5) * height / rows);
-    const columns = Math.floor(count / rows) + Number(i < count % rows);
     for (let j = 0; j < columns; j++) {
       const col = bounds.minCol + Math.floor((j + 0.5) * width / columns);
       cells.push({ row, col });
     }
   }
-  return cells;
+  return { bounds, cells, rows, columns };
 }
 
 export function panWindow(view: MapWindow, mapSize: number, rows: number, cols: number): MapWindow {
@@ -78,6 +83,30 @@ export function panWindow(view: MapWindow, mapSize: number, rows: number, cols: 
     col: Math.min(limit, Math.max(0, view.col + cols)),
     size: view.size,
   };
+}
+
+export function centeredSquare(view: MapWindow, center: Cell, size: number): MapWindow {
+  const offset = Math.floor(size / 2);
+  const position = panWindow({ row: 0, col: 0, size }, view.size,
+    center.row - view.row - offset, center.col - view.col - offset);
+  return { row: view.row + position.row, col: view.col + position.col, size };
+}
+
+export function insetWindow(view: MapWindow, padding: number): MapWindow {
+  return { row: view.row + padding, col: view.col + padding, size: view.size - 2 * padding };
+}
+
+export function windowBounds(view: MapWindow): CellBounds {
+  return {
+    minRow: view.row, maxRow: view.row + view.size - 1,
+    minCol: view.col, maxCol: view.col + view.size - 1,
+  };
+}
+
+export function flipColor(colors: Uint8ClampedArray, step: number): string {
+  const offset = 3 * step;
+  if (step <= 0 || offset + 2 >= colors.length) return "#dfe4ec";
+  return `rgb(${colors[offset]} ${colors[offset + 1]} ${colors[offset + 2]})`;
 }
 
 export function boxPosition(bounds: CellBounds, view: MapWindow) {

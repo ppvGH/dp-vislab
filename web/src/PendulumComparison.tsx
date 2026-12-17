@@ -1,102 +1,228 @@
 import { useEffect, useRef, useState } from "react";
-import type { State, Trajectory } from "./trajectory";
+import { createPortal } from "react-dom";
+import type { MapWindow, RegionGrid } from "./map-view";
+import type { RegionMotion, State, Trajectory } from "./trajectory";
 
-export type PendulumTrack = { angles: [number, number]; trajectory: Trajectory };
+export type PendulumAnimation =
+  | { kind: "single"; angles: [number, number]; trajectory: Trajectory; flipColor: string }
+  | { kind: "region"; grid: RegionGrid; motion: RegionMotion; viewport: MapWindow; flipColors: string[] };
+
+const BEFORE_FLIP = "#fff";
 
 function drawPendulum(
-  canvas: HTMLCanvasElement, state: State, flipped: boolean,
+  ctx: CanvasRenderingContext2D, width: number, trajectory: Trajectory, step: number, color: string, dt: number,
 ) {
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  const center = width / 2;
+  const length = width * 0.21;
+  function geometry([theta1, theta2]: State) {
+    const x1 = center + length * Math.sin(theta1);
+    const y1 = center + length * Math.cos(theta1);
+    return [x1, y1, x1 + length * Math.sin(theta2), y1 + length * Math.cos(theta2)];
+  }
 
-  const [theta1, theta2] = state;
-  const x = canvas.width / 2;
-  const y = canvas.height / 2;
-  const length = canvas.width * 0.21;
-  const x1 = x + length * Math.sin(theta1);
-  const y1 = y + length * Math.cos(theta1);
-  const x2 = x1 + length * Math.sin(theta2);
-  const y2 = y1 + length * Math.cos(theta2);
+  const history = Math.max(1, Math.round(0.65 / dt));
+  const first = Math.max(0, step - history);
+  const stride = Math.max(1, Math.ceil(history / 40));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = Math.max(1, width * 0.0015);
+  for (let from = first; from < step; from += stride) {
+    const to = Math.min(step, from + stride);
+    const [, , x0, y0] = geometry(trajectory.states[from]);
+    const [, , x1, y1] = geometry(trajectory.states[to]);
+    ctx.globalAlpha = 0.38 * (1 - (step - to) / history);
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
 
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.strokeStyle = flipped ? "#c2410c" : "#1e3a8a";
-  ctx.fillStyle = flipped ? "#c2410c" : "#2563eb";
-  ctx.lineWidth = 3;
+  const [x1, y1, x2, y2] = geometry(trajectory.states[step]);
+  ctx.fillStyle = color;
+  ctx.lineWidth = width * 0.006;
   ctx.beginPath();
-  ctx.moveTo(x, y);
+  ctx.moveTo(center, center);
   ctx.lineTo(x1, y1);
   ctx.lineTo(x2, y2);
   ctx.stroke();
-  for (const [px, py] of [[x1, y1], [x2, y2]]) {
+  for (const [x, y] of [[x1, y1], [x2, y2]]) {
     ctx.beginPath();
-    ctx.arc(px, py, 5, 0, 2 * Math.PI);
+    ctx.arc(x, y, width * 0.009, 0, 2 * Math.PI);
     ctx.fill();
   }
 }
 
-export function PendulumComparison({ tracks, digits }: { tracks: PendulumTrack[]; digits: number }) {
-  const { times } = tracks[0].trajectory;
-  const lastTime = times[times.length - 1];
-  const [playing, setPlaying] = useState(lastTime > 0);
-  const [replay, setReplay] = useState(0);
+function drawRegion(
+  ctx: CanvasRenderingContext2D, width: number,
+  { grid, motion, viewport, flipColors }: Extract<PendulumAnimation, { kind: "region" }>,
+  position: number, step: number,
+) {
+  const { cells, bounds, columns } = grid;
+  const scale = width / viewport.size;
+  const length = 0.24 * (bounds.maxCol - bounds.minCol + 1) * scale / columns;
+  const frame = Math.floor(position / motion.stride);
+  const nextFrame = Math.min(frame + 1, Math.ceil(motion.steps / motion.stride));
+  const from = frame * motion.stride;
+  const to = Math.min(motion.steps, nextFrame * motion.stride);
+  const weight = to > from ? (position - from) / (to - from) : 0;
+  const frameOffset = frame * cells.length * 2;
+  const nextOffset = nextFrame * cells.length * 2;
+  const paths = new Map<string, Path2D>();
+
+  function angle(offset: number) {
+    const start = motion.angles[frameOffset + offset];
+    return weight === 0 ? start : start + (motion.angles[nextOffset + offset] - start) * weight;
+  }
+
+  for (let i = 0; i < cells.length; i++) {
+    const theta1 = angle(2 * i);
+    const theta2 = angle(2 * i + 1);
+    if (!Number.isFinite(theta1) || !Number.isFinite(theta2)) continue;
+
+    const { row, col } = cells[i];
+    const x = (col - viewport.col + 0.5) * scale;
+    const y = (viewport.row + viewport.size - row - 0.5) * scale;
+    const x1 = x + length * Math.sin(theta1);
+    const y1 = y + length * Math.cos(theta1);
+    const flip = motion.firstFlips[i];
+    const color = flip > 0 && step >= flip ? flipColors[i] : BEFORE_FLIP;
+    let path = paths.get(color);
+    if (!path) {
+      path = new Path2D();
+      paths.set(color, path);
+    }
+    path.moveTo(x, y);
+    path.lineTo(x1, y1);
+    path.lineTo(x1 + length * Math.sin(theta2), y1 + length * Math.cos(theta2));
+  }
+
+  ctx.lineWidth = Math.max(1.7, length * 0.26);
+  for (const [color, path] of paths) {
+    ctx.strokeStyle = color;
+    ctx.stroke(path);
+  }
+}
+
+export function PendulumComparison({ animation, digits, mapFrame }: {
+  animation: PendulumAnimation;
+  digits: number;
+  mapFrame: HTMLDivElement;
+}) {
+  const dt = animation.kind === "region" ? animation.motion.dt : animation.trajectory.times[1] ?? 1;
+  const steps = animation.kind === "region" ? animation.motion.steps : animation.trajectory.times.length - 1;
+  const lastTime = steps * dt;
+  const [playing, setPlaying] = useState(animation.kind === "single" && lastTime > 0);
+  const [awaitingStart, setAwaitingStart] = useState(animation.kind === "region");
+  const [fadeComplete, setFadeComplete] = useState(animation.kind === "single");
+  const [revision, setRevision] = useState(0);
   const clock = useRef(0);
   const label = useRef<HTMLSpanElement>(null);
-  const canvas = useRef<Array<HTMLCanvasElement | null>>([]);
+  const slider = useRef<HTMLInputElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const start = performance.now() - 1000 * clock.current;
-    let sample = 0;
+    const surface = canvas.current;
+    const ctx = surface?.getContext("2d");
+    if (!surface || !ctx) return;
+    const width = surface.width;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
     let frame = 0;
+    let lastStep = -1;
 
     function paint(now: number) {
-      if (playing) clock.current = Math.min(lastTime, (now - start) / 1000);
-      while (sample + 1 < times.length && times[sample + 1] <= clock.current) sample++;
-      if (label.current) label.current.textContent = times[sample].toFixed(digits) + " s";
-      tracks.forEach(({ trajectory }, i) => {
-        const surface = canvas.current[i];
-        if (!surface) return;
-        const flipped = trajectory.firstFlipSample > 0 && sample >= trajectory.firstFlipSample;
-        drawPendulum(surface, trajectory.states[sample], flipped);
-      });
+      if (playing) clock.current = Math.min(lastTime, Math.max(0, (now - start) / 1000));
+      const position = clock.current >= lastTime ? steps : clock.current / dt;
+      const step = Math.min(steps, Math.floor(position + 1e-8));
+      const stepChanged = step !== lastStep;
+      if (stepChanged) {
+        const time = (step * dt).toFixed(digits) + " s";
+        if (label.current) label.current.textContent = time;
+        if (slider.current) {
+          slider.current.value = String(step);
+          slider.current.setAttribute("aria-valuetext", time);
+        }
+        lastStep = step;
+      }
+      if (stepChanged || (animation.kind === "region" && playing)) {
+        ctx!.clearRect(0, 0, width, width);
+        if (animation.kind === "region") {
+          drawRegion(ctx!, width, animation, position, step);
+        } else {
+          const flip = animation.trajectory.firstFlipSample;
+          const color = flip > 0 && step >= flip ? animation.flipColor : BEFORE_FLIP;
+          drawPendulum(ctx!, width, animation.trajectory, step, color, dt);
+        }
+      }
       if (playing) {
         if (clock.current < lastTime) frame = requestAnimationFrame(paint);
         else setPlaying(false);
       }
     }
-
     paint(performance.now());
     return () => cancelAnimationFrame(frame);
-  }, [digits, lastTime, playing, replay, times, tracks]);
+  }, [animation, digits, dt, lastTime, playing, revision, steps]);
 
-  function restart() {
-    clock.current = 0;
-    setReplay((value) => value + 1);
-    setPlaying(lastTime > 0);
+  useEffect(() => {
+    if (!awaitingStart || !fadeComplete || steps === 0) return;
+
+    function startWithEnter(event: KeyboardEvent) {
+      if (event.key !== "Enter" || event.repeat || event.defaultPrevented
+        || event.altKey || event.ctrlKey || event.metaKey) return;
+      const target = event.target;
+      if (target instanceof HTMLElement
+        && (target.isContentEditable || target.closest("input, textarea, select, button, a"))) return;
+      event.preventDefault();
+      setAwaitingStart(false);
+      setPlaying(true);
+    }
+
+    globalThis.addEventListener("keydown", startWithEnter);
+    return () => globalThis.removeEventListener("keydown", startWithEnter);
+  }, [awaitingStart, fadeComplete, steps]);
+
+  function seek(step: number, play: boolean) {
+    clock.current = step * dt;
+    setPlaying(play && steps > 0);
+    setRevision((value) => value + 1);
   }
 
+  const promptAtTop = animation.kind === "region"
+    && animation.grid.bounds.minRow + animation.grid.bounds.maxRow + 1
+      <= 2 * animation.viewport.row + animation.viewport.size;
+
   return <>
+    {createPortal(<>
+      <div className="animation-dim" aria-hidden="true" onAnimationEnd={() => setFadeComplete(true)} />
+      <canvas ref={canvas} className="animation-overlay" width={900} height={900}
+        aria-label={animation.kind === "region" ? "Animated field of " + animation.grid.cells.length + " double pendulums" : "Double pendulum animation"} />
+      {awaitingStart && steps > 0 && <p className={promptAtTop ? "playback-prompt top" : "playback-prompt"} role="status">
+        {fadeComplete ? <>Press <kbd>Enter</kbd> to start.</> : "Preparing playback…"}
+      </p>}
+    </>, mapFrame)}
     <div className="playback-controls">
+      <button type="button" onClick={() => seek(0, false)} disabled={awaitingStart}>Stop</button>
       <button type="button" onClick={() => {
-        if (clock.current >= lastTime) restart();
+        setAwaitingStart(false);
+        if (clock.current >= lastTime) seek(0, true);
         else setPlaying((value) => !value);
-      }} disabled={lastTime === 0}>{playing ? "Pause" : "Play"}</button>
-      <button type="button" onClick={restart} disabled={lastTime === 0}>Restart</button>
+      }} disabled={steps === 0 || !fadeComplete}>{playing ? "Pause" : "Play"}</button>
+      <button type="button" onClick={() => seek(0, true)} disabled={steps === 0 || awaitingStart}>Restart</button>
+      <label className="playback-position">
+        <span className="visually-hidden">Playback time</span>
+        <input ref={slider} type="range" min={0} max={steps} step={1} defaultValue={0} disabled={steps === 0 || awaitingStart}
+          onChange={(event) => seek(Number(event.target.value), false)} />
+      </label>
       <span className="playback-clock"><span ref={label}>0 s</span> / {lastTime.toFixed(digits)} s</span>
     </div>
-    <div className={"pendulum-grid" + (tracks.length === 1 ? " single" : "")}>
-      {tracks.map(({ angles, trajectory }, i) => {
-        const sample = trajectory.firstFlipSample;
-        return (
-          <figure key={i} className="pendulum-card">
-            <canvas ref={(node) => { canvas.current[i] = node; }} width={260} height={260}
-              aria-label={"Pendulum " + (i + 1) + " animation"} />
-            <figcaption>
-              θ₁ {angles[0].toFixed(3)} · θ₂ {angles[1].toFixed(3)} rad
-              <span>{sample > 0 ? "First flip " + trajectory.times[sample].toFixed(digits) + " s" : "No flip"}</span>
-            </figcaption>
-          </figure>
-        );
-      })}
-    </div>
+    {animation.kind === "single" ? <p className="animation-details">
+      θ₁ {(animation.angles[0] * 180 / Math.PI).toFixed(2)}° · θ₂ {(animation.angles[1] * 180 / Math.PI).toFixed(2)}°
+      {animation.trajectory.firstFlipSample > 0
+        ? " · First flip " + animation.trajectory.times[animation.trajectory.firstFlipSample].toFixed(digits) + " s"
+        : " · No flip"}
+    </p> : <p className="animation-details">
+      {animation.grid.columns} × {animation.grid.rows} samples · {animation.grid.cells.length.toLocaleString("en")} pendulums
+    </p>}
   </>;
 }

@@ -1,13 +1,20 @@
 import {
-  COLOR_SCALE, MIN_WINDOW, boxPosition, cellBounds, flipColors,
-  mapPixel, panWindow, sampledIndex, sampleRegion, zoomWindow,
+  COLOR_SCALE, MIN_WINDOW, REGION_PADDING, REGION_SAMPLE_SIDE, REGION_SIDE, REGION_VIEW_SIDE,
+  boxPosition, cellBounds, centeredSquare, flipColor, flipColors, insetWindow,
+  mapPixel, panWindow, sampledIndex, sampleRegion, windowBounds, zoomWindow,
   type Cell, type CellBounds, type MapWindow,
 } from "./map-view";
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import { simulateTrajectory, type Precision } from "./trajectory";
-import { PendulumComparison, type PendulumTrack } from "./PendulumComparison";
-import { generateGpuMap, gpuSupport, previewSize, simulateGpuTrajectory, WEBGPU_PRECISION, type GpuMapFrame, type GpuSupport } from "./webgpu";
-import { FLIP_CRITERION, readManifest, type TileManifest } from "./saved-tiles";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { simulateTrajectory, type Precision, type State } from "./trajectory";
+import { AngleAxes, type AngleExtent, type DegreeRange } from "./AngleAxes";
+import { ConfirmPendulum } from "./ConfirmPendulum";
+import { PendulumComparison, type PendulumAnimation } from "./PendulumComparison";
+import { simulateWasmRegion } from "./pendulum-region";
+import {
+  generateGpuMap, gpuSupport, previewSize, simulateGpuRegion, simulateGpuTrajectory, WEBGPU_PRECISION,
+  type GpuMapFrame, type GpuSupport,
+} from "./webgpu";
+import { FLIP_CRITERION, readCellSamples, readManifest, type TileManifest } from "./saved-tiles";
 import type { SavedMapEvent, SavedMapRequest } from "./saved-raster";
 
 type MapData = {
@@ -30,9 +37,19 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 const TIME_STEPS = [0.1, 0.01, 0.001] as const;
-const PENDULUM_COUNTS = [2, 4, 6, 9] as const;
+const MAX_DURATION = 70;
+type AnimationPage = "map" | "single" | "multiple";
+type Selection = { cell: Cell; angles?: [number, number] };
+type AnimationJob = {
+  count: number;
+  prepare: (signal: AbortSignal, steps: number, palette: Uint8ClampedArray) => Promise<PendulumAnimation>;
+};
+type Gesture = { id: number; x: number; y: number; mode: "select" | "pan" };
 
-type Gesture = { id: number; pixel: Cell; x: number; y: number; mode: "select" | "pan" };
+function currentPage(): AnimationPage {
+  const page = globalThis.location.hash.slice(1);
+  return page === "single" || page === "multiple" ? page : "map";
+}
 
 type GpuMap = {
   size: number;
@@ -106,7 +123,7 @@ export default function App() {
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
   const [savedManifest, setSavedManifest] = useState<TileManifest | null>(null);
   const [gridSize, setGridSize] = useState(512);
-  const [duration, setDuration] = useState(10);
+  const [duration, setDuration] = useState(MAX_DURATION);
   const [timeStep, setTimeStep] = useState<number>(0.01);
   const [gpu, setGpu] = useState<GpuSupport | null>(null);
   const [running, setRunning] = useState(false);
@@ -116,20 +133,32 @@ export default function App() {
   const [screenPixels, setScreenPixels] = useState(512);
   const [cell, setCell] = useState<Cell | null>(null);
   const [window, setWindow] = useState<MapWindow | null>(null);
-  const [comparison, setComparison] = useState<{ id: number; tracks: PendulumTrack[] } | null>(null);
-  const [computing, setComputing] = useState(false);
-  const [regionCount, setRegionCount] = useState(6);
+  const [comparison, setComparison] = useState<{ id: number; animation: PendulumAnimation } | null>(null);
+  const [computing, setComputing] = useState(0);
+  const [page, setPage] = useState(currentPage);
   const [dragMode, setDragMode] = useState<"select" | "pan">("select");
-  const [box, setBox] = useState<CellBounds | null>(null);
-  const [draftBox, setDraftBox] = useState<CellBounds | null>(null);
+  const [candidate, setCandidate] = useState<Selection | null>(null);
+  const [regionAnchor, setRegionAnchor] = useState<Cell | null>(null);
+  const [selectedRegion, setSelectedRegion] = useState<MapWindow | null>(null);
   const [error, setError] = useState("");
   const mapCanvas = useRef<HTMLCanvasElement>(null);
+  const [mapFrame, setMapFrame] = useState<HTMLDivElement | null>(null);
   const gesture = useRef<Gesture | null>(null);
   const comparisonId = useRef(0);
   const trajectoryRequest = useRef<AbortController | null>(null);
+  const animationJob = useRef<AnimationJob | null>(null);
+  const durationTimer = useRef<number | null>(null);
   const gpuRequest = useRef<AbortController | null>(null);
   const savedWorker = useRef<Worker | null>(null);
   const rasterId = useRef(0);
+
+  const cancelPlayback = useCallback(() => {
+    trajectoryRequest.current?.abort();
+    if (durationTimer.current !== null) {
+      globalThis.clearTimeout(durationTimer.current);
+      durationTimer.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -156,10 +185,10 @@ export default function App() {
     });
     return () => {
       request.abort();
-      trajectoryRequest.current?.abort();
+      cancelPlayback();
       gpuRequest.current?.abort();
     };
-  }, []);
+  }, [cancelPlayback]);
 
   const saved = gpuMap ? null : savedManifest;
   const savedSelected = gridSize === 8192;
@@ -171,9 +200,8 @@ export default function App() {
   const precision = gpuMap ? WEBGPU_PRECISION : savedPrecision;
   const timeDigits = Math.min(9, Math.max(2, Math.ceil(-Math.log10(dt))));
   const savedHorizon = saved ? Number((saved.steps * dt).toPrecision(6)) : null;
-  const steps = gpuMap?.steps ?? Math.min(
-    saved?.steps ?? map?.steps ?? 0, Math.round(duration / dt),
-  );
+  const availableSteps = gpuMap?.steps ?? saved?.steps ?? map?.steps ?? 0;
+  const steps = Math.min(availableSteps, Math.round(duration / dt));
   const size = gpuMap?.size ?? saved?.size ?? map?.theta1_rad.length ?? 0;
   const row = window?.row ?? 0;
   const col = window?.col ?? 0;
@@ -181,7 +209,17 @@ export default function App() {
   const fullSamples = gpuMap?.frame.fullFirstFlips;
   const samples = fullSamples ?? gpuMap?.frame.firstFlips;
   const sourceSize = gpuMap && !fullSamples ? previewSize(size) : size;
-  const pixels = Math.min(sourceSize, viewSize, saved ? screenPixels : 512);
+  const detailPixels = saved ? screenPixels : Math.min(screenPixels, 512);
+  const pixels = Math.min(sourceSize, viewSize, detailPixels);
+  const nativeResolution = viewSize === pixels && sourceSize === size;
+  const canInspect = !running && sourceSize === size;
+  const regionCapacity = Math.min(REGION_SIDE, Math.floor(viewSize / 2));
+  const regionStride = Math.max(1, Math.ceil(regionCapacity / REGION_SAMPLE_SIDE));
+  const sampleSide = Math.floor(regionCapacity / regionStride) * regionStride;
+  const padding = Math.min(REGION_PADDING, Math.floor((viewSize - sampleSide) / 2));
+  const regionSide = sampleSide + 2 * padding;
+  const canPlace = page === "multiple" && regionAnchor !== null && nativeResolution
+    && sampleSide > 0 && !comparison && !computing;
   const horizon = Number((steps * dt).toPrecision(6));
   const pending = Boolean(gpuMap && gpuMap.frame.step < steps);
   const colors = useMemo(() => flipColors(steps), [steps]);
@@ -212,7 +250,7 @@ export default function App() {
 
   useEffect(() => {
     const canvas = mapCanvas.current;
-    if (!saved || !canvas) return;
+    if (!canvas) return;
     function measure() {
       const width = Math.round(canvas!.getBoundingClientRect().width * globalThis.devicePixelRatio);
       setScreenPixels(Math.max(1, width));
@@ -233,7 +271,7 @@ export default function App() {
       observer.disconnect();
       resolution.removeEventListener("change", resolutionChanged);
     };
-  }, [saved]);
+  }, [map]);
 
   useEffect(() => {
     const canvas = mapCanvas.current;
@@ -254,18 +292,31 @@ export default function App() {
       if (samples) return samples[sampledIndex(point, size, sourceSize)];
       const time = map.first_flip_s[point.row][point.col];
       return time === null ? 0 : Math.round(time / dt);
-    }, steps, pending, box ? null : cell);
-  }, [map, saved, samples, size, sourceSize, row, col, viewSize, colors, steps, dt, pending, cell, box]);
+    }, steps, pending, cell);
+  }, [map, saved, samples, size, sourceSize, row, col, viewSize, pixels, colors, steps, dt, pending, cell]);
 
-  function clearSelection() {
-    trajectoryRequest.current?.abort();
+  const clearSelection = useCallback(() => {
+    cancelPlayback();
+    animationJob.current = null;
     setCell(null);
-    setBox(null);
-    setDraftBox(null);
+    setCandidate(null);
+    setRegionAnchor(null);
+    setSelectedRegion(null);
     setComparison(null);
-    setComputing(false);
+    setComputing(0);
     setError("");
-  }
+  }, [cancelPlayback]);
+
+  useEffect(() => {
+    function navigate() {
+      setPage(currentPage());
+      clearSelection();
+      setWindow(null);
+      setDragMode("select");
+    }
+    globalThis.addEventListener("hashchange", navigate);
+    return () => globalThis.removeEventListener("hashchange", navigate);
+  }, [clearSelection]);
 
   function stopGeneration() {
     gpuRequest.current?.abort();
@@ -329,10 +380,13 @@ export default function App() {
     if (!running && window) setWindow(viewSize * 2 >= size ? null : zoomWindow(view, size, null, true));
   }
 
-  function nativeDetail() {
-    const center = cell ?? { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
-    const extent = Math.floor(pixels / 2);
-    setWindow(panWindow({ row: 0, col: 0, size: pixels }, size, center.row - extent, center.col - extent));
+  function viewCenter(): Cell {
+    return { row: row + Math.floor(viewSize / 2), col: col + Math.floor(viewSize / 2) };
+  }
+
+  function nativeDetail(point = cell ?? viewCenter()) {
+    const extent = Math.min(viewSize, detailPixels);
+    setWindow(centeredSquare({ row: 0, col: 0, size }, point, extent));
   }
 
   function resetZoom() {
@@ -350,36 +404,136 @@ export default function App() {
     return [map!.theta1_rad[col], map!.theta2_rad[row]];
   }
 
-  function animateCells(points: Cell[], bounds: CellBounds | null = null) {
-    if (!map || !points.length) return;
-    if (running && !bounds && pending && samples
-      && !samples[sampledIndex(points[0], size, sourceSize)]) return;
-    clearSelection();
-    setCell(bounds ? {
-      row: Math.floor((bounds.minRow + bounds.maxRow) / 2),
-      col: Math.floor((bounds.minCol + bounds.maxCol) / 2),
-    } : points[0]);
-    setBox(bounds);
-    setComputing(true);
+  function angleExtent(bounds: CellBounds): AngleExtent {
+    function range(values: number[], min: number, max: number): DegreeRange {
+      if (gpuMap || saved) return [-180 + 360 * min / size, -180 + 360 * (max + 1) / size];
+      if (values.length < 2) return [-180, 180];
+      const left = min > 0 ? (values[min - 1] + values[min]) / 2 : (3 * values[0] - values[1]) / 2;
+      const right = max + 1 < values.length
+        ? (values[max] + values[max + 1]) / 2 : (3 * values[max] - values[max - 1]) / 2;
+      return [left * 180 / Math.PI, right * 180 / Math.PI];
+    }
+    return {
+      theta1: range(map!.theta1_rad, bounds.minCol, bounds.maxCol),
+      theta2: range(map!.theta2_rad, bounds.minRow, bounds.maxRow),
+    };
+  }
 
+  function runAnimation(job: AnimationJob, playbackSteps: number, palette: Uint8ClampedArray) {
+    cancelPlayback();
+    setComparison(null);
+    setError("");
+    setComputing(job.count);
     const request = new AbortController();
     trajectoryRequest.current = request;
-    const omega = saved ? [0, 0] as const : map.initial_angular_velocities_rad_per_s;
-    const tracks = points.map(async (point): Promise<PendulumTrack> => {
-      const angles = anglesAt(point);
-      const trajectory = gpuMap
-        ? await simulateGpuTrajectory(size, point.row, point.col, dt, steps, request.signal)
-        : await simulateTrajectory([...angles, ...omega], dt, steps, request.signal, precision);
-      return { angles, trajectory };
-    });
-    Promise.all(tracks).then((values) => {
-      if (!request.signal.aborted) {
-        setComparison({ id: ++comparisonId.current, tracks: values });
-      }
+    void job.prepare(request.signal, playbackSteps, palette).then((animation) => {
+      if (!request.signal.aborted) setComparison({ id: ++comparisonId.current, animation });
     }).catch((reason) => {
       if (!request.signal.aborted) setError(String(reason));
     }).finally(() => {
-      if (!request.signal.aborted) setComputing(false);
+      if (!request.signal.aborted) setComputing(0);
+    });
+  }
+
+  function startAnimation(count: number, prepare: AnimationJob["prepare"]) {
+    clearSelection();
+    const job = { count, prepare };
+    animationJob.current = job;
+    runAnimation(job, steps, colors);
+  }
+
+  function initialState(angles: [number, number]): State {
+    const velocities = saved || gpuMap ? [0, 0] as const : map!.initial_angular_velocities_rad_per_s;
+    return [...angles, ...velocities];
+  }
+
+  async function selectedSamples(cells: Cell[], signal: AbortSignal): Promise<number[] | undefined> {
+    if (saved) {
+      return readCellSamples(saved, cells, signal).catch(() => {
+        signal.throwIfAborted();
+        return undefined;
+      });
+    }
+    if (gpuMap) {
+      const exact = gpuMap.frame.fullFirstFlips ?? (sourceSize === size ? samples : undefined);
+      return exact && cells.map(({ row, col }) => exact[row * size + col]);
+    }
+    return cells.map(({ row, col }) => Math.round((map!.first_flip_s[row][col] ?? 0) / dt));
+  }
+
+  function playSingle(selection: Selection) {
+    const angles = selection.angles ?? anglesAt(selection.cell);
+    startAnimation(1, async (signal, playbackSteps, palette) => {
+      const { row, col } = selection.cell;
+      const [trajectory, mapSamples] = await Promise.all([
+        gpuMap && !selection.angles
+          ? simulateGpuTrajectory(size, row, col, dt, playbackSteps, signal)
+          : simulateTrajectory(initialState(angles), dt, playbackSteps, signal, precision),
+        selection.angles ? undefined : selectedSamples([selection.cell], signal),
+      ]);
+      return { kind: "single", angles, trajectory, flipColor: flipColor(palette, mapSamples?.[0] ?? trajectory.firstFlipSample) };
+    });
+    setCell(selection.cell);
+    nativeDetail(selection.cell);
+  }
+
+  function playRegion(square: MapWindow) {
+    const center = {
+      row: square.row + Math.floor(square.size / 2),
+      col: square.col + Math.floor(square.size / 2),
+    };
+    const interior = insetWindow(square, padding);
+    const zoomSide = Math.max(square.size, Math.floor(interior.size * 1.5));
+    const viewport = centeredSquare(view, center, Math.min(view.size, zoomSide));
+    const grid = sampleRegion(windowBounds(interior), interior.size / regionStride);
+    startAnimation(grid.cells.length, async (signal, playbackSteps, palette) => {
+      const [motion, mapSamples] = await Promise.all([
+        gpuMap
+          ? simulateGpuRegion(size, grid.cells, dt, playbackSteps, signal)
+          : simulateWasmRegion({
+            states: grid.cells.map((point) => initialState(anglesAt(point))), dt, steps: playbackSteps, precision,
+          }, signal),
+        selectedSamples(grid.cells, signal),
+      ]);
+      return {
+        kind: "region", grid, motion, viewport,
+        flipColors: grid.cells.map((_, index) => flipColor(palette, mapSamples?.[index] ?? motion.firstFlips[index])),
+      };
+    });
+    setSelectedRegion(square);
+    setWindow(viewport);
+  }
+
+  function choosePoint(point: Cell) {
+    if (comparison || computing || candidate || !canInspect) return;
+    if (page === "map") {
+      setCell(point);
+    } else if (page === "single") {
+      setCandidate({ cell: point });
+    } else if (canPlace) {
+      playRegion(centeredSquare(view, point, regionSide));
+    } else if (size > 1) {
+      const extent = Math.min(size, detailPixels, REGION_VIEW_SIDE);
+      setRegionAnchor(point);
+      setWindow(centeredSquare({ row: 0, col: 0, size }, point, extent));
+    }
+  }
+
+  function chooseAngles(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const angles: [number, number] = [
+      Number(data.get("theta1")) * Math.PI / 180, Number(data.get("theta2")) * Math.PI / 180,
+    ];
+    function nearest(angle: number, values: number[]): number {
+      if (saved || gpuMap) {
+        return Math.max(0, Math.min(size - 1, Math.floor((angle + Math.PI) * size / (2 * Math.PI))));
+      }
+      return values.reduce((best, value, index) => Math.abs(value - angle) < Math.abs(values[best] - angle)
+        ? index : best, 0);
+    }
+    setCandidate({
+      cell: { row: nearest(angles[1], map!.theta2_rad), col: nearest(angles[0], map!.theta1_rad) }, angles,
     });
   }
 
@@ -402,59 +556,56 @@ export default function App() {
   }
 
   function beginGesture(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.button !== 0 || !event.isPrimary || !pixels) return;
+    if (event.button !== 0 || !event.isPrimary || !pixels || comparison || computing) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     gesture.current = {
-      id: event.pointerId, pixel: pixelAt(event), x: event.clientX, y: event.clientY,
-      mode: canPan && !running ? dragMode : "select",
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      mode: window && !running && !canPlace ? dragMode : "select",
     };
   }
 
   function updateGesture(event: PointerEvent<HTMLCanvasElement>) {
-    const start = gesture.current;
-    if (!start || start.id !== event.pointerId || start.mode !== "select") return;
-    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) return;
-    setDraftBox(cellBounds(worldCell(start.pixel), worldCell(pixelAt(event))));
+    if (canPlace) setRegionAnchor(worldCell(pixelAt(event)));
   }
 
   function endGesture(event: PointerEvent<HTMLCanvasElement>) {
     const start = gesture.current;
     if (!start || start.id !== event.pointerId) return;
     gesture.current = null;
-    setDraftBox(null);
     const dx = event.clientX - start.x;
     const dy = event.clientY - start.y;
     if (Math.hypot(dx, dy) < 4) {
-      if (start.mode === "select") animateCells([worldCell(pixelAt(event))]);
-      return;
-    }
-    if (start.mode === "pan") {
+      if (start.mode === "select") choosePoint(worldCell(pixelAt(event)));
+    } else if (start.mode === "pan") {
       const rect = event.currentTarget.getBoundingClientRect();
       panMap(Math.round(dy * viewSize / rect.height), Math.round(-dx * viewSize / rect.width));
-      return;
     }
-    const finish = pixelAt(event);
-    const points = sampleRegion(cellBounds(start.pixel, finish), regionCount).map(worldCell);
-    animateCells(points, cellBounds(worldCell(start.pixel), worldCell(finish)));
   }
 
-  function cancelGesture() {
-    gesture.current = null;
-    setDraftBox(null);
+  function moveSelection(rows: number, cols: number) {
+    if (!canPlace || !regionAnchor) {
+      const jump = Math.max(1, Math.floor(viewSize / 4));
+      panMap(rows * jump, cols * jump);
+      return;
+    }
+    setRegionAnchor({
+      row: Math.max(row, Math.min(row + viewSize - 1, regionAnchor.row + rows)),
+      col: Math.max(col, Math.min(col + viewSize - 1, regionAnchor.col + cols)),
+    });
   }
 
   function mapKey(event: KeyboardEvent<HTMLCanvasElement>) {
-    const jump = Math.max(1, Math.floor(viewSize / 4));
+    if (comparison || computing) return;
     const actions: Record<string, () => void> = {
-      ArrowUp: () => panMap(jump, 0),
-      ArrowDown: () => panMap(-jump, 0),
-      ArrowLeft: () => panMap(0, -jump),
-      ArrowRight: () => panMap(0, jump),
+      ArrowUp: () => moveSelection(1, 0),
+      ArrowDown: () => moveSelection(-1, 0),
+      ArrowLeft: () => moveSelection(0, -1),
+      ArrowRight: () => moveSelection(0, 1),
       "+": zoomIn,
       "=": zoomIn,
       "-": zoomOut,
       Home: resetZoom,
-      Enter: () => animateCells([worldCell({ row: Math.floor(pixels / 2), col: Math.floor(pixels / 2) })]),
+      Enter: () => choosePoint(regionAnchor ?? cell ?? viewCenter()),
     };
     const action = actions[event.key];
     if (!action) return;
@@ -464,7 +615,14 @@ export default function App() {
 
   function changeDuration(value: number) {
     setDuration(value);
-    if (!gpuMap) clearSelection();
+    const playbackSteps = Math.min(availableSteps, Math.round(value / dt));
+    const job = animationJob.current;
+    if (!job || playbackSteps === steps) return;
+
+    cancelPlayback();
+    setComparison(null);
+    setComputing(job.count);
+    durationTimer.current = globalThis.setTimeout(() => runAnimation(job, playbackSteps, flipColors(playbackSteps)), 180);
   }
 
   if (!map) {
@@ -474,19 +632,58 @@ export default function App() {
   const canGenerate = !savedSelected && gridSize <= gridLimit;
   const remaining = gpuMap?.remaining;
   const adapter = gpuMap?.frame.adapterName ?? gpu?.adapterName;
-  const point = saved ? cell : null;
-  const region = draftBox ?? box;
-  const marked = region ?? (point && cellBounds(point, point));
+  const placing = canPlace && regionAnchor ? centeredSquare(view, regionAnchor, regionSide) : null;
+  const square = placing ?? selectedRegion;
+  const marked = square ? windowBounds(square) : saved && cell ? cellBounds(cell, cell) : null;
   const regionStyle = marked ? boxPosition(marked, view) : null;
-  const canPan = Boolean(window);
+  const canPan = Boolean(window) && !canPlace;
   const accumulating = Boolean(saved && loadedRows < saved.size);
+  const title = page === "single" ? "Single pendulum animation"
+    : page === "multiple" ? "Multiple pendulums animation" : "Time to first flip";
+  const instructions = page === "map" ? "Select an animation mode or zoom to explore the map."
+    : !canInspect ? "Finish the map or return to the saved map to select native cells."
+    : page === "single" ? "Choose a cell on the map or enter the initial angles."
+    : canPlace ? `Position the ${regionSide} × ${regionSide} square and click to prepare it. You can also use the arrow keys and Enter.`
+    : "Choose a point to zoom to the native grid.";
+
+  function renderMap() {
+    return <AngleAxes extent={angleExtent(windowBounds(view))}>
+      <div ref={setMapFrame} className="map-frame">
+        <canvas
+          ref={mapCanvas}
+          className={"map " + (saved && viewSize > pixels ? "averaged " : "") + (dragMode === "pan" && canPan ? "pan" : "")}
+          width={pixels}
+          height={pixels}
+          tabIndex={comparison ? -1 : 0}
+          onPointerDown={beginGesture}
+          onPointerMove={updateGesture}
+          onPointerUp={endGesture}
+          onPointerCancel={() => { gesture.current = null; }}
+          onLostPointerCapture={() => { gesture.current = null; }}
+          onKeyDown={mapKey}
+          aria-label="First-flip map"
+          aria-describedby={comparison || computing ? undefined : "map-instructions"}
+        />
+        {regionStyle && <div className={selectedRegion ? "region-box playing-region" : placing ? "region-box" : "region-box point"} style={regionStyle} />}
+      </div>
+    </AngleAxes>;
+  }
+
+  const durationControl = <label className="time-control">
+    Duration <input type="range" min="10" max={MAX_DURATION} step="1" value={duration} disabled={running}
+      aria-label="Duration (seconds)" onChange={(event) => changeDuration(Number(event.target.value))} /> {duration} s
+  </label>;
 
   return (
     <main>
-      <h1>dp-vislab</h1>
-      <div className="panels">
-        <section>
-          <h2>Time to first flip</h2>
+      <section className="map-page">
+        {page !== "map" && <a className="back-link" href="#map">Back to Time to first flip</a>}
+        <h1>{title}</h1>
+        {page === "map" && <>
+          <nav className="animation-navigation" aria-label="Animation pages">
+            <a href="#single">Single pendulum animation</a>
+            <a href="#multiple">Multiple pendulums animation</a>
+          </nav>
           <div className="map-controls">
             <label>
               Grid size{" "}
@@ -505,86 +702,71 @@ export default function App() {
                 ))}
               </select>
             </label>
-            <label className="time-control">
-              Duration <input type="range" min="10" max="70" step="1" value={duration} disabled={running}
-                onChange={(event) => changeDuration(Number(event.target.value))} /> {duration} s
-            </label>
+            {durationControl}
             <button type="button" className="primary" disabled={running || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
             {running && <button type="button" className="stop" onClick={stopGeneration}>Stop generation</button>}
             {gpuMap && <button type="button" onClick={showSavedMap}>Saved map</button>}
           </div>
+          <p>WebGPU · {WEBGPU_PRECISION} · {adapter ?? (gpu ? "Unavailable" : "Detecting adapter…")}</p>
+          {!savedSelected && gridLimit > 0 && !canGenerate && <p>This grid exceeds the WebGPU device's storage limit.</p>}
+        </>}
+        {page !== "map" && <div className="map-controls">{durationControl}</div>}
+        {page === "single" && !comparison && !computing && <form className="angle-entry" onSubmit={chooseAngles}>
+          <label>θ₁ (°) <input name="theta1" type="number" min={-180} max={180} step="any" required /></label>
+          <label>θ₂ (°) <input name="theta2" type="number" min={-180} max={180} step="any" required /></label>
+          <button type="submit" disabled={!canInspect}>Use angles</button>
+        </form>}
+        {!comparison && !computing && <>
           <div className="map-toolbar" role="group" aria-label="Map controls">
             <button type="button" aria-pressed={dragMode === "select" || !canPan} onClick={() => setDragMode("select")}>Select</button>
             <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running}>Pan</button>
-            <label>
-              Pendulums{" "}
-              <select value={regionCount} onChange={(event) => setRegionCount(Number(event.target.value))}>
-                {PENDULUM_COUNTS.map((count) => <option key={count}>{count}</option>)}
-              </select>
-            </label>
             <button type="button" disabled={running || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
-            <button type="button" disabled={running || !canPan} onClick={zoomOut}>Zoom out</button>
-            <button type="button" disabled={running || !canPan} onClick={resetZoom}>Reset zoom</button>
-            {saved && viewSize > pixels && <button type="button" onClick={nativeDetail}>Native detail</button>}
+            <button type="button" disabled={running || !window} onClick={zoomOut}>Zoom out</button>
+            <button type="button" disabled={running || !window} onClick={resetZoom}>Reset zoom</button>
+            <button type="button" aria-pressed={nativeResolution} disabled={!canInspect}
+              onClick={() => nativeDetail()}>Native detail</button>
           </div>
-          <p>WebGPU · {WEBGPU_PRECISION} · {adapter ?? (gpu ? "Unavailable" : "Detecting adapter…")}</p>
-          <p>{gpuMap ? "Live map" : "Saved map"} · {precision} · Δt {dt} s</p>
-          {gpuMap && <p>Simulated time {(gpuMap.frame.step * dt).toFixed(timeDigits)} / {horizon} s</p>}
-          {remaining != null && running && pending && <p>Estimated remaining time {formatEta(remaining)}</p>}
-          {saved && <p>
-            Saved {saved.size} × {saved.size} map · {savedHorizon} s stored<br />
-            {viewSize === pixels ? "One cell per pixel" : "Area-averaged display"} · {viewSize} × {viewSize} cells in view
-          </p>}
-          {saved && accumulating && !savedError && <p role="status">
-            Loading native grid · {Math.floor(100 * loadedRows / saved.size)}%
-          </p>}
-          {saved && savedError && <p role="alert">
-            Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
-          </p>}
-          {savedSelected && !saved && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
-          {!savedSelected && gridLimit > 0 && !canGenerate && <p>This grid exceeds the WebGPU device's storage limit.</p>}
-          <div className="map-frame">
-            <canvas
-              ref={mapCanvas}
-              className={"map " + (saved && viewSize > pixels ? "averaged " : "") + (dragMode === "pan" && canPan ? "pan" : "")}
-              width={pixels}
-              height={pixels}
-              tabIndex={0}
-              onPointerDown={beginGesture}
-              onPointerMove={updateGesture}
-              onPointerUp={endGesture}
-              onPointerCancel={cancelGesture}
-              onLostPointerCapture={cancelGesture}
-              onKeyDown={mapKey}
-              aria-label="First-flip map"
-              aria-describedby="map-instructions"
-            />
-            {regionStyle && <div className={region ? "region-box" : "region-box point"} style={regionStyle} />}
+          <p id="map-instructions" className="map-hint">{instructions}</p>
+        </>}
+        <p>{gpuMap ? "Live map" : "Saved map"} · {precision} · Δt {dt} s</p>
+        {gpuMap && <p>Simulated time {(gpuMap.frame.step * dt).toFixed(timeDigits)} / {Number((availableSteps * dt).toPrecision(6))} s</p>}
+        {gpuMap && Math.round(duration / dt) > availableSteps && <p className="map-hint">
+          The live map uses its generated duration. Generate a new map for a longer interval.
+        </p>}
+        {remaining != null && running && pending && <p>Estimated remaining time {formatEta(remaining)}</p>}
+        {saved && <p>Saved {saved.size} × {saved.size} map · {savedHorizon} s stored</p>}
+        <p>{nativeResolution ? "Native detail · One cell per pixel"
+          : saved ? "Area-averaged display" : "Map preview"} · {viewSize} × {viewSize} cells in view</p>
+        {saved && accumulating && !savedError && <p role="status">Loading native grid · {Math.floor(100 * loadedRows / saved.size)}%</p>}
+        {saved && savedError && <p role="alert">
+          Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
+        </p>}
+        {savedSelected && !saved && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
+        {renderMap()}
+        {comparison && mapFrame && <PendulumComparison key={comparison.id}
+          animation={comparison.animation} digits={timeDigits} mapFrame={mapFrame} />}
+        {computing > 0 && <p role="status">
+          {computing === 1 ? "Computing the trajectory…" : "Computing " + computing.toLocaleString("en") + " trajectories…"}
+        </p>}
+        {(comparison || computing > 0) && <button className="choose-again" type="button" onClick={() => {
+          clearSelection();
+          resetZoom();
+        }}>{computing ? "Cancel" : page === "single" ? "Choose another pendulum" : "Choose another region"}</button>}
+        {error && <p role="alert">{error}</p>}
+        <div className="legend">
+          <div className="scale" style={{ background: COLOR_SCALE }} />
+          <div className="ticks">
+            {[0, 0.25, 0.5, 0.75, 1].map((position) => (
+              <span key={position}>{Number((horizon * position ** 2).toFixed(1))} s</span>
+            ))}
           </div>
-          <p id="map-instructions" className="map-hint">
-            Click a cell or drag a region to compare. Use Pan or the arrow keys to navigate a zoomed map.
-          </p>
-          <p>Initial θ₁ → · Initial θ₂ ↑ (rad)</p>
-          <div className="legend">
-            <div className="scale" style={{ background: COLOR_SCALE }} />
-            <div className="ticks">
-              {[0, 0.25, 0.5, 0.75, 1].map((position) => (
-                <span key={position}>{Number((horizon * position ** 2).toFixed(1))} s</span>
-              ))}
-            </div>
-          </div>
-          {pending
-            ? <p><span className="empty pending" /> {running ? "Waiting for first flip" : "Pending at stop"}</p>
-            : <p><span className="empty" /> No flip by {horizon} s</p>}
-        </section>
-        <section className="comparison-panel">
-          <h2>Pendulum comparison</h2>
-          {comparison && <PendulumComparison key={comparison.id} tracks={comparison.tracks} digits={timeDigits} />}
-          {computing && <p role="status">Computing trajectories…</p>}
-          {!comparison && !computing && !error && <p>Click a cell or drag a region on the map.</p>}
-          {error && <p role="alert">{error}</p>}
-        </section>
-      </div>
+        </div>
+        {pending
+          ? <p><span className="empty pending" /> {running ? "Waiting for first flip" : "Pending at stop"}</p>
+          : <p><span className="empty" /> No flip by {horizon} s</p>}
+      </section>
+      {candidate && <ConfirmPendulum angles={candidate.angles ?? anglesAt(candidate.cell)}
+        onConfirm={() => playSingle(candidate)} onCancel={() => setCandidate(null)} />}
     </main>
   );
 }

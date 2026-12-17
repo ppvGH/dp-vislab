@@ -2,7 +2,7 @@ import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuRegion, simulateG
 import { decodeTileSamples, type TileManifest } from "../src/saved-tiles";
 import { renderRows, type RasterRequest } from "../src/saved-raster";
 import { playbackFrameCount, type State } from "../src/trajectory";
-import { boxPosition, cellBounds, flipColors, mapPixel, panWindow, sampleRegion, zoomWindow } from "../src/map-view";
+import { boxPosition, cellBounds, centeredSquare, flipColor, flipColors, insetWindow, mapPixel, panWindow, REGION_PADDING, REGION_SAMPLE_SIDE, REGION_SIDE, REGION_VIEW_SIDE, sampleRegion, windowBounds, zoomWindow } from "../src/map-view";
 
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
@@ -117,15 +117,34 @@ async function testScaling() {
   const corner = mapPixel(view, 48, 47, 47);
   check(view.size === 48 && corner.row === 95 && corner.col === 95, "Zoom changes the selected coordinates");
   const region = cellBounds({ row: 20, col: 6 }, { row: 3, col: 50 });
-  const selected = sampleRegion(region, 9);
-  check(selected.length === 9 && new Set(selected.map(({ row, col }) => [row, col].join(","))).size === 9,
-    "A comparison region did not produce distinct cells");
-  check(selected.every(({ row, col }) => row >= 3 && row <= 20 && col >= 6 && col <= 50),
+  const selected = sampleRegion(region, 32);
+  check(selected.rows === 18 && selected.columns === 32
+    && new Set(selected.cells.map(({ row, col }) => [row, col].join(","))).size === 18 * 32,
+  "A comparison region did not produce distinct cells");
+  check(selected.cells.every(({ row, col }) => row >= 3 && row <= 20 && col >= 6 && col <= 50),
     "A comparison point escaped its region");
   const thin = sampleRegion(cellBounds({ row: 0, col: 5 }, { row: 90, col: 5 }), 4);
-  check(thin.length === 4 && thin[0].row - thin[3].row > 60, "A thin region was sampled unevenly");
+  check(thin.columns === 1 && thin.cells.length === 4 && thin.cells[0].row - thin.cells[3].row > 60,
+    "A thin region was sampled unevenly");
   const tiny = cellBounds({ row: 47, col: 27 }, { row: 47, col: 28 });
-  check(sampleRegion(tiny, 9).length === 2, "A small region repeated a cell");
+  check(sampleRegion(tiny, 32).cells.length === 2, "A small region repeated a cell");
+  const nativeView = centeredSquare({ row: 0, col: 0, size: 8192 }, { row: 8191, col: 8191 }, REGION_VIEW_SIDE);
+  const square = centeredSquare(nativeView, { row: 8191, col: 8191 }, REGION_SIDE + 2 * REGION_PADDING);
+  const samplingArea = insetWindow(square, REGION_PADDING);
+  const sampledGrid = sampleRegion(windowBounds(samplingArea), REGION_SAMPLE_SIDE);
+  check(nativeView.size === 212 && square.size === 108 && square.row + square.size === 8192
+    && square.col + square.size === 8192 && samplingArea.size === 104
+    && samplingArea.row === square.row + 2 && samplingArea.col === square.col + 2
+    && sampledGrid.rows === 26 && sampledGrid.columns === 26,
+    "The padded square lost its two-cell margin or changed the sampling density");
+  const { cells: sampledCells, columns: sampledColumns } = sampledGrid;
+  check(sampledCells.every(({ row, col }, i) => {
+    const left = sampledCells[i - 1];
+    const above = sampledCells[i - sampledColumns];
+    return (i % sampledColumns === 0 || col - left.col === 4)
+      && (!above || above.row - row === 4);
+  }), "The selected pendulums are not evenly spaced");
+  check(flipColor(flipColors(1), 1) === "rgb(253 231 37)", "Playback lost its heatmap color");
   const moved = panWindow(view, 96, 10_000, -10_000);
   check(moved.row === 48 && moved.col === 0, "Panning escaped the map");
   check(boxPosition(region, { row: 0, col: 0, size: 96 }) !== null, "A visible region was not drawn");

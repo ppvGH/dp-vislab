@@ -1,4 +1,5 @@
 import type { Precision } from "./trajectory";
+import type { Cell } from "./map-view";
 
 export const FLIP_CRITERION = "upright-crossing";
 const tileRoot = import.meta.env.BASE_URL + "flip-tiles-upright/";
@@ -66,6 +67,25 @@ async function readTile(
   signal.throwIfAborted();
 
   return decodeTileSamples(manifest, bytes);
+}
+
+export async function readCellSamples(
+  manifest: TileManifest, cells: Cell[], signal: AbortSignal,
+): Promise<number[]> {
+  const width = manifest.tile_size;
+  const tiles = new Map<number, Promise<GridSamples>>();
+  return Promise.all(cells.map(async ({ row, col }) => {
+    const tileRow = Math.floor(row / width);
+    const tileCol = Math.floor(col / width);
+    const id = tileRow * manifest.size / width + tileCol;
+    let tile = tiles.get(id);
+    if (!tile) {
+      tile = readTile(manifest, tileRow, tileCol, signal);
+      tiles.set(id, tile);
+    }
+    const samples = await tile;
+    return samples[(row % width) * width + col % width];
+  }));
 }
 
 export async function readNativeGrid(

@@ -8,10 +8,9 @@ compute a new map in the browser. The whole grid advances on the same simulated 
 are white while they are waiting for a flip. Each cell takes its time color
 when either arm crosses the upward vertical. Cells still waiting at
 the end turn gray. Map generation stops integrating each cell at its first
-flip. Click a colored cell during generation or any cell on a finished map
-to animate that pendulum through the full simulated interval. The pendulum
-changes from blue to orange when it first flips. Select **Saved map** to
-switch back. **Stop generation** keeps the recorded flips visible and marks
+flip. Open one of the animation pages to replay trajectories through the
+full simulated interval. Select **Saved map** to switch back. **Stop generation**
+keeps the recorded flips visible and marks
 the remaining cells as pending. Start a new run to discard that map.
 
 WebGPU uses the same fixed-step RK4 model and flip definition as the saved
@@ -29,14 +28,30 @@ The purple-to-yellow legend shows first-flip time. The color scale gives
 more space to early flips, where many of the crossings occur. Gray means
 no flip by the selected horizon.
 
-## Compare pendulums
+## Animate pendulums
 
-Click a map cell to play one pendulum, or drag a rectangle in **Select**
-mode. Choose up to nine pendulums using the **Pendulums** menu before
-dragging. The demo samples distinct displayed cells across the region.
-The animations share one clock, with **Pause** and **Restart** controls.
-Each card shows its initial angles and the time of its first flip.
+On **Time to first flip**, choose one of the animation pages.
 
+- **Single pendulum animation** accepts a map cell or two initial angles
+  in degrees. Confirm to zoom to the native grid and play over the map.
+  A short trail follows the tip of the second arm.
+- **Multiple pendulums animation** opens a 212 × 212 native view around
+  a chosen point. Position the 108 × 108 square and click to prepare
+  its 26 × 26 sample. The view zooms to 156 × 156 cells so the map remains
+  visible around the square. The pivots align with cells four positions
+  apart in both directions and the outline leaves a two-cell margin
+  around the sampling area. On smaller maps or at closer zoom, the selection
+  shrinks to keep a regular grid. The arrow keys move the square and Enter
+  selects it. Once the dimming is complete, press Enter to play.
+
+In both modes, the map dims over two seconds and remains visible beneath
+the animation. A pendulum starts white and takes its
+heatmap color at its first flip. For manually entered angles, the color
+comes from the same time scale. **Pause** holds the current frame.
+**Stop** returns to the start, **Restart** plays from the start, and the
+time slider seeks directly to a frame.
+
+The map axes show initial angles in degrees and follow zoom and pan.
 Use **Zoom in**, **Zoom out**, and **Reset zoom** to change the view.
 When zoomed in, switch to **Pan** and drag the map or focus it and use the
 arrow keys. On saved maps, panning reuses the loaded native grid.
@@ -91,7 +106,8 @@ dependencies and WebGPU. It can run before building WebAssembly.
 
 ## Generate and explore the saved high-resolution map
 
-The duration slider selects 10–70 seconds. For a live WebGPU map it sets the
+The duration starts at 70 seconds. The 10–70 second slider is available on
+all three pages. For a live WebGPU map it sets the
 integration horizon. The time-step menu offers 0.1 s (fast), 0.01 s
 (default), and 0.001 s (fine). Its selection applies to the next live run.
 The map label shows the step and precision of the displayed data. For a
