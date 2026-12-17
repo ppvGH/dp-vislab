@@ -28,10 +28,39 @@ emscripten::val simulate_trajectory(
     return result;
 }
 
+template <typename Real>
+emscripten::val capture_angles(
+    Real theta1, Real theta2, Real omega1, Real omega2, Real dt, int steps, int stride)
+{
+    if (stride <= 0)
+        throw std::invalid_argument("the capture stride must be positive");
+    const auto trajectory = pendulum::simulate(
+        pendulum::State<Real>{theta1, theta2, omega1, omega2}, dt, steps);
+    std::vector<float> angles;
+    for (std::size_t sample = 0; sample < trajectory.size(); sample += stride) {
+        const auto& state = trajectory[sample];
+        angles.push_back(static_cast<float>(state[0]));
+        angles.push_back(static_cast<float>(state[1]));
+    }
+    if (steps % stride != 0) {
+        angles.push_back(static_cast<float>(trajectory.back()[0]));
+        angles.push_back(static_cast<float>(trajectory.back()[1]));
+    }
+
+    auto result = emscripten::val::object();
+    const auto view = emscripten::val(emscripten::typed_memory_view(angles.size(), angles.data()));
+    result.set("angles", emscripten::val::global("Float32Array").new_(view));
+    const auto first_flip = pendulum::first_flip_sample(trajectory);
+    result.set("firstFlipSample", first_flip == pendulum::no_turn ? 0 : first_flip);
+    return result;
+}
+
 } // namespace
 
 EMSCRIPTEN_BINDINGS(dp_vislab)
 {
     emscripten::function("simulateTrajectory", &simulate_trajectory<double>);
     emscripten::function("simulateTrajectory32", &simulate_trajectory<float>);
+    emscripten::function("captureAngles", &capture_angles<double>);
+    emscripten::function("captureAngles32", &capture_angles<float>);
 }

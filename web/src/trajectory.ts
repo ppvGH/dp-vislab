@@ -2,6 +2,28 @@ export type Precision = "float32" | "float64";
 
 export type State = [number, number, number, number];
 export type Trajectory = { times: number[]; states: State[]; firstFlipSample: number };
+export type RegionMotion = {
+  angles: Float32Array<ArrayBuffer>;
+  firstFlips: Uint32Array<ArrayBuffer>;
+  dt: number;
+  steps: number;
+  stride: number;
+};
+export type RegionRequest = { states: State[]; dt: number; steps: number; precision: Precision };
+export type RegionResult = { motion: RegionMotion } | { error: string };
+
+export function playbackStride(dt: number): number {
+  return Math.max(1, Math.ceil(1 / (60 * dt)));
+}
+
+export function playbackFrameCount(steps: number, stride: number): number {
+  return Math.ceil(steps / stride) + 1;
+}
+
+type CaptureAngles = (
+  theta1: number, theta2: number, omega1: number, omega2: number,
+  dt: number, steps: number, stride: number,
+) => { angles: Float32Array; firstFlipSample: number };
 
 type PendulumModule = {
   simulateTrajectory(
@@ -12,6 +34,8 @@ type PendulumModule = {
     theta1: number, theta2: number, omega1: number, omega2: number,
     dt: number, steps: number,
   ): { samples: Float32Array; firstFlipSample: number };
+  captureAngles: CaptureAngles;
+  captureAngles32: CaptureAngles;
 };
 
 type PendulumFactory = () => Promise<PendulumModule>;
@@ -26,14 +50,17 @@ async function loadPendulum(): Promise<PendulumModule> {
 
 let engine: Promise<PendulumModule> | undefined;
 
-export async function simulateTrajectory(
-  initial: State, dt: number, steps: number, signal: AbortSignal, precision: Precision = "float64",
-): Promise<Trajectory> {
-  engine ??= loadPendulum().catch((error: unknown) => {
+function getPendulum(): Promise<PendulumModule> {
+  return engine ??= loadPendulum().catch((error: unknown) => {
     engine = undefined;
     throw error;
   });
-  const wasm = await engine;
+}
+
+export async function simulateTrajectory(
+  initial: State, dt: number, steps: number, signal: AbortSignal, precision: Precision = "float64",
+): Promise<Trajectory> {
+  const wasm = await getPendulum();
   signal.throwIfAborted();
 
   const { samples, firstFlipSample } = precision === "float32"
@@ -46,4 +73,24 @@ export async function simulateTrajectory(
   });
 
   return { times, states, firstFlipSample };
+}
+
+export async function captureRegion({ states, dt, steps, precision }: RegionRequest): Promise<RegionMotion> {
+  const wasm = await getPendulum();
+  const stride = playbackStride(dt);
+  const frames = playbackFrameCount(steps, stride);
+  const count = states.length;
+  const angles = new Float32Array(frames * count * 2);
+  const firstFlips = new Uint32Array(count);
+  const capture = precision === "float32" ? wasm.captureAngles32 : wasm.captureAngles;
+  for (let index = 0; index < count; index++) {
+    const track = capture(...states[index], dt, steps, stride);
+    firstFlips[index] = track.firstFlipSample;
+    for (let frame = 0; frame < frames; frame++) {
+      const offset = (frame * count + index) * 2;
+      angles[offset] = track.angles[frame * 2];
+      angles[offset + 1] = track.angles[frame * 2 + 1];
+    }
+  }
+  return { angles, firstFlips, dt, steps, stride };
 }
