@@ -1,5 +1,6 @@
 import kernel from "./pendulum.wgsl?raw";
-import type { State, Trajectory } from "./trajectory";
+import { playbackFrameCount, playbackStride, type RegionMotion, type State, type Trajectory } from "./trajectory";
+import type { Cell } from "./map-view";
 
 export const WEBGPU_PRECISION = "float32";
 export type GpuSupport = { gridLimit: number; adapterName: string | null };
@@ -11,7 +12,7 @@ export type GpuMapFrame = {
   fullFirstFlips?: Uint32Array;
 };
 
-type Engine = { device: GPUDevice; pipeline: GPUComputePipeline };
+type Engine = { device: GPUDevice; pipeline: GPUComputePipeline; capturePipeline: GPUComputePipeline };
 
 const WORKGROUP_SIZE = 64;
 const STATE_BYTES = 16; // vec4f in WGSL.
@@ -66,15 +67,13 @@ async function createEngine(): Promise<Engine> {
   });
   try {
     const module = device.createShaderModule({ code: kernel });
-    const pipeline = await device.createComputePipelineAsync({
-      layout: "auto",
-      compute: { module, entryPoint: "advance" },
-    });
+    const [pipeline, capturePipeline] = await Promise.all(["advance", "capture_many"].map((entryPoint) =>
+      device.createComputePipelineAsync({ layout: "auto", compute: { module, entryPoint } })));
     device.lost.then(() => {
       engine = undefined;
       adapterRequest = undefined;
     });
-    return { device, pipeline };
+    return { device, pipeline, capturePipeline };
   } catch (error) {
     device.destroy();
     throw error;
@@ -238,5 +237,77 @@ export async function simulateGpuTrajectory(
     return { firstFlipSample, times, states };
   } finally {
     simulation.dispose();
+  }
+}
+
+export async function simulateGpuRegion(
+  gridSize: number, cells: Cell[], dt: number, steps: number, signal: AbortSignal,
+): Promise<RegionMotion> {
+  const { device, capturePipeline } = await getEngine(signal);
+  const count = cells.length;
+  const stride = playbackStride(dt);
+  const frames = playbackFrameCount(steps, stride);
+  const flipBytes = count * SAMPLE_BYTES;
+  const historyBytes = frames * count * 2 * Float32Array.BYTES_PER_ELEMENT;
+  if (historyBytes > device.limits.maxStorageBufferBindingSize
+    || historyBytes + flipBytes > device.limits.maxBufferSize) {
+    throw new Error("This region exceeds the WebGPU device’s playback buffer limit.");
+  }
+
+  const params = new DataView(new ArrayBuffer(PARAMETER_BYTES));
+  params.setUint32(0, gridSize, true);
+  params.setUint32(4, count, true);
+  params.setFloat32(20, dt, true);
+  params.setUint32(36, stride, true);
+  params.setUint32(40, steps, true);
+
+  const uniform = device.createBuffer({ size: PARAMETER_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+  const states = device.createBuffer({ size: count * STATE_BYTES, usage: GPUBufferUsage.STORAGE });
+  const flips = device.createBuffer({ size: flipBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const indices = device.createBuffer({ size: flipBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+  const history = device.createBuffer({ size: historyBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const readback = device.createBuffer({
+    size: flipBytes + historyBytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST,
+  });
+  const buffers = [uniform, states, flips, indices, history];
+  try {
+    const binding = device.createBindGroup({
+      layout: capturePipeline.getBindGroupLayout(0),
+      entries: [0, 1, 2, 5, 6].map((binding, i) => ({ binding, resource: { buffer: buffers[i] } })),
+    });
+    device.queue.writeBuffer(indices, 0, Uint32Array.from(cells, ({ row, col }) => row * gridSize + col));
+    const groups = Math.ceil(count / WORKGROUP_SIZE);
+    let start = 0;
+    do {
+      signal.throwIfAborted();
+      const end = Math.min(steps, start + 512);
+      params.setUint32(12, start, true);
+      params.setUint32(16, end, true);
+      device.queue.writeBuffer(uniform, 0, params);
+      const commands = device.createCommandEncoder();
+      const pass = commands.beginComputePass();
+      pass.setPipeline(capturePipeline);
+      pass.setBindGroup(0, binding);
+      pass.dispatchWorkgroups(groups);
+      pass.end();
+      if (end === steps) {
+        commands.copyBufferToBuffer(flips, 0, readback, 0, flipBytes);
+        commands.copyBufferToBuffer(history, 0, readback, flipBytes, historyBytes);
+      }
+      device.queue.submit([commands.finish()]);
+      await device.queue.onSubmittedWorkDone();
+      start = end;
+    } while (start < steps);
+
+    await readback.mapAsync(GPUMapMode.READ);
+    signal.throwIfAborted();
+    const captured = readback.getMappedRange().slice(0);
+    return {
+      angles: new Float32Array(captured, flipBytes),
+      firstFlips: new Uint32Array(captured, 0, count),
+      dt, steps, stride,
+    };
+  } finally {
+    [...buffers, readback].forEach((buffer) => buffer.destroy());
   }
 }

@@ -1,7 +1,7 @@
-import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuTrajectory } from "../src/webgpu";
+import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuRegion, simulateGpuTrajectory } from "../src/webgpu";
 import { decodeTileSamples, type TileManifest } from "../src/saved-tiles";
 import { renderRows, type RasterRequest } from "../src/saved-raster";
-import type { State } from "../src/trajectory";
+import { playbackFrameCount, type State } from "../src/trajectory";
 import { boxPosition, cellBounds, flipColors, mapPixel, panWindow, sampleRegion, zoomWindow } from "../src/map-view";
 
 function check(condition: unknown, message: string): asserts condition {
@@ -48,12 +48,20 @@ async function testMap() {
     "Cells did not appear in flip order");
   check(previous[48 * size + 48] === 0, "A stable cell was marked as flipped");
 
-  for (const { row, col, expected } of cases) {
+  const batch = await simulateGpuRegion(size, cases, dt, steps, signal);
+  check(batch.angles.length === playbackFrameCount(steps, batch.stride) * cases.length * 2,
+    "The field has incomplete playback frames");
+  for (const [index, { row, col, expected }] of cases.entries()) {
     const sample = previous[row * size + col];
     check(sample > 0 && Math.abs(sample - expected) <= 2, "A regression cell flipped at the wrong time");
     const trajectory = await simulateGpuTrajectory(size, row, col, dt, steps, signal);
     check(trajectory.states.length === steps + 1, "The trajectory is missing samples");
-    check(trajectory.firstFlipSample === sample, "Map and animation disagree");
+    check(trajectory.firstFlipSample === sample && batch.firstFlips[index] === sample, "Map and animation disagree");
+    const frame = 2;
+    const offset = (frame * cases.length + index) * 2;
+    check(trajectory.states[frame * batch.stride].slice(0, 2)
+      .every((angle, axis) => Math.abs(angle - batch.angles[offset + axis]) < 1e-5),
+      "The field playback frame contains angles from the wrong cells");
     check(firstFlip(trajectory.states) === sample, "The animated arm did not cross the upward vertical at the reported step");
     check(trajectory.times[steps] === steps * dt && sample < steps, "The animation ended at its first flip");
     check(trajectory.states[steps].some((value, i) => value !== trajectory.states[sample][i]),
@@ -73,6 +81,10 @@ async function testTimeSteps() {
     const selected = await simulateGpuTrajectory(96, 88, 94, dt, steps, signal);
     check(sample > 0 && selected.firstFlipSample === sample, "A time-step preset disagrees with playback");
     check(Math.abs(selected.times[steps] - 0.6) < 1e-10, "A time-step preset changed the horizon");
+    const field = await simulateGpuRegion(96, [{ row: 88, col: 94 }], dt, steps, signal);
+    const finalAngles = field.angles.subarray(field.angles.length - 2);
+    check(field.firstFlips[0] === sample && finalAngles.every((angle, axis) =>
+      Math.abs(angle - selected.states[steps][axis]) < 1e-5), "Field playback lost the final integration step");
   }
 }
 

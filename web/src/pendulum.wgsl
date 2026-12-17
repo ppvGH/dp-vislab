@@ -11,6 +11,8 @@ struct Parameters {
     capture: u32,
     dispatch_width: u32,
     view_width: u32,
+    capture_stride: u32,
+    capture_end: u32,
 }
 
 @group(0) @binding(0) var<uniform> settings: Parameters;
@@ -18,6 +20,8 @@ struct Parameters {
 @group(0) @binding(2) var<storage, read_write> first_flips: array<u32>;
 @group(0) @binding(3) var<storage, read_write> trajectory: array<vec4f>;
 @group(0) @binding(4) var<storage, read_write> preview_flips: array<u32>;
+@group(0) @binding(5) var<storage, read> selected_cells: array<u32>;
+@group(0) @binding(6) var<storage, read_write> captured_angles: array<vec2f>;
 
 fn derivative(state: vec4f) -> vec4f {
     let g = 9.81;
@@ -96,5 +100,35 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
             flipped = true;
         }
     }
+    pendulums[index] = state;
+}
+
+@compute @workgroup_size(64)
+fn capture_many(@builtin(global_invocation_id) id: vec3u) {
+    let index = id.x;
+    if index >= settings.count {
+        return;
+    }
+
+    var state: vec4f;
+    if settings.start_step == 0u {
+        state = initial_state(selected_cells[index]);
+        captured_angles[index] = state.xy;
+    } else {
+        state = pendulums[index];
+    }
+    var flip = first_flips[index];
+    let stride = settings.capture_stride;
+    for (var step = settings.start_step + 1u; step <= settings.end_step; step++) {
+        state = rk4(state, settings.dt);
+        if flip == 0u && any(abs(state.xy) > vec2f(PI)) {
+            flip = step;
+        }
+        if step % stride == 0u || step == settings.capture_end {
+            let frame = (step + stride - 1u) / stride;
+            captured_angles[frame * settings.count + index] = state.xy;
+        }
+    }
+    first_flips[index] = flip;
     pendulums[index] = state;
 }
