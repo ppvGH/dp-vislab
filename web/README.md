@@ -1,7 +1,9 @@
 # dp-vislab web demo
 
-The [live demo](https://ppvgh.github.io/dp-vislab/) opens a saved first-flip
-map. Its trajectories use the C++ simulator compiled to WebAssembly.
+The demo opens a saved first-flip map. Playback on the saved map uses the
+C++ simulator compiled to WebAssembly. Playback for a WebGPU map uses the
+same GPU kernel as its first-flip calculation.
+[Live demo](https://ppvgh.github.io/dp-vislab/)
 
 Choose a grid size and time step, then select **Generate with WebGPU** to
 compute a new map in the browser. The whole grid advances on the same simulated clock. Cells
@@ -42,14 +44,16 @@ On **Time to first flip**, choose one of the animation pages.
   apart in both directions and the outline leaves a two-cell margin
   around the sampling area. On smaller maps or at closer zoom, the selection
   shrinks to keep a regular grid. The arrow keys move the square and Enter
-  selects it. Once the dimming is complete, press Enter to play.
+  selects it. The pendulums hold their initial positions during the fade.
+  When **Press Enter to start** appears, press Enter or select **Play**.
 
 In both modes, the map dims over two seconds and remains visible beneath
 the animation. A pendulum starts white and takes its
 heatmap color at its first flip. For manually entered angles, the color
 comes from the same time scale. **Pause** holds the current frame.
 **Stop** returns to the start, **Restart** plays from the start, and the
-time slider seeks directly to a frame.
+playback slider seeks directly to a frame. **Duration** changes the map's
+time filter and prepares the same selection again if playback is open.
 
 The map axes show initial angles in degrees and follow zoom and pan.
 Use **Zoom in**, **Zoom out**, and **Reset zoom** to change the view.
@@ -88,31 +92,61 @@ npm --prefix web run preview -- --host 127.0.0.1 --port 4173 --strictPort
 Open the [local preview](http://127.0.0.1:4173/dp-vislab/). The build output
 is in `web/dist`.
 
-## Test WebGPU
+## Test the web demo
 
-Run the development server from the repository root.
+Start the development server from the repository root after installing the
+web dependencies.
 
 ```console
 npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 ```
 
-Open the [WebGPU integration test](http://127.0.0.1:5173/dp-vislab/tests/webgpu.html)
-in a WebGPU-capable browser. The page reports `PASS` when the browser
-advances the grid progressively, detects known upward crossings, and
-reproduces each flip in the selected trajectory while continuing to the
-end of the simulation. The test also exercises all three time steps and
-both saved tile sample widths, region sampling, and pan bounds. It only needs npm
-dependencies and WebGPU. It can run before building WebAssembly.
+### Test WebGPU
+
+Use a WebGPU-capable browser to check progressive map generation, known first
+flips, agreement between single and batched trajectories, and the final frame
+at each time-step preset. The test also covers tile decoding, area-weighted
+rendering, even spacing within the padded selection, and zoom and pan bounds.
+It can run before the WebAssembly build.
+[Open the WebGPU integration test](http://127.0.0.1:5173/dp-vislab/tests/webgpu.html)
+
+### Test WebAssembly and playback
+
+With the Emscripten SDK active, build the local module.
+
+```console
+npm --prefix web run build:wasm
+```
+
+The animation test runs in a browser with WebAssembly and Web Workers. It
+compares worker playback with single trajectories in float32 and float64,
+including the final frame when integration ends between regular playback frames.
+It also checks cancellation, the two-second fade, the Enter gate, pausing,
+seeking, restarting, and the switch from white to the first-flip color.
+Both test pages report `PASS` or `FAIL`.
+[Open the animation integration test](http://127.0.0.1:5173/dp-vislab/tests/animation.html)
+
+### Check the full animation flows
+
+1. Open the map and check that **Duration** starts at 70 s.
+2. Open **Single pendulum animation** and use a map cell or enter two angles.
+   Confirm the selection and check the thin trail and the first-flip color.
+3. Open **Multiple pendulums animation**. The first click opens the
+   212 × 212 native view. The second selects the 108 × 108 square. Check the
+   156 × 156 playback view, the 676 evenly spaced pendulums, and the margin
+   around them. Wait for **Press Enter to start**, then press Enter.
+4. Change **Duration** in either animation and check that playback uses the
+   new interval for the same selection. Use the playback slider to inspect
+   an instant within that interval.
 
 ## Generate and explore the saved high-resolution map
 
 The duration starts at 70 seconds. The 10–70 second slider is available on
-all three pages. For a live WebGPU map it sets the
-integration horizon. The time-step menu offers 0.1 s (fast), 0.01 s
-(default), and 0.001 s (fine). Its selection applies to the next live run.
-The map label shows the step and precision of the displayed data. For a
-saved map, the duration slider filters the stored flip times up to the
-horizon used when that map was generated.
+all three pages. It sets the integration horizon for new WebGPU maps and
+filters flip times in the current map up to its available horizon. Generate
+a new WebGPU map to extend that horizon. The time-step menu offers 0.1 s
+(fast), 0.01 s (default), and 0.001 s (fine) for the next live run. The map
+label shows the step and precision of the data on screen.
 
 The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, and
 4,096 cells per side for live generation. Live availability depends on the
@@ -148,9 +182,7 @@ width stores the flip sample. The precision setting controls the RK4
 arithmetic. Click a cell and use **Zoom in** to center the view on it.
 Use **Zoom out** to return to a wider area.
 
-In preview, wait for the full native grid to load, open **Native detail**,
-adjust the slider, and generate a smaller live grid. When deploying the
-high-resolution dataset, include the generated `web/public/flip-tiles-upright`
+When deploying the high-resolution dataset, include the generated `web/public/flip-tiles-upright`
 directory in the commit. The website can use the small saved JSON snapshot
 if the tiled dataset is absent. Regenerate any dataset built using the
 full-revolution criterion before publishing it as an upright-crossing map.
