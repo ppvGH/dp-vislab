@@ -66,9 +66,10 @@ in all three views. It changes the map's time filter and prepares the same
 selection again if playback is open.
 
 The map axes show initial angles in degrees and follow zoom and pan.
-Use **Zoom in**, **Zoom out**, and **Reset zoom** to change the view.
-When zoomed in, switch to **Pan** and drag the map or focus it and use the
-arrow keys. On saved maps, panning reuses the loaded native grid.
+Scroll over the map to zoom around the pointer, or use **Zoom in**,
+**Zoom out**, and **Reset zoom**. When zoomed in, hold the right mouse button
+and drag, switch to **Pan** for left-button dragging, or focus the map and
+use the arrow keys. On saved maps, panning reuses the loaded native grid.
 
 ## Choose a GPU on Windows
 

@@ -45,7 +45,9 @@ type AnimationJob = {
   count: number;
   prepare: (signal: AbortSignal, steps: number, palette: Uint8ClampedArray) => Promise<PendulumAnimation>;
 };
-type Gesture = { id: number; x: number; y: number; mode: "select" | "pan" };
+type Gesture = { id: number; x: number; y: number } & (
+  { mode: "select" } | { mode: "pan"; view: MapWindow }
+);
 
 function currentPage(): AnimationPage {
   const page = globalThis.location.hash.slice(1);
@@ -143,6 +145,8 @@ export default function App() {
   const [computing, setComputing] = useState(0);
   const [page, setPage] = useState(currentPage);
   const [dragMode, setDragMode] = useState<"select" | "pan">("select");
+  const [panning, setPanning] = useState(false);
+  const [wheelPreview, setWheelPreview] = useState(false);
   const [candidate, setCandidate] = useState<Selection | null>(null);
   const [regionAnchor, setRegionAnchor] = useState<Cell | null>(null);
   const [selectedRegion, setSelectedRegion] = useState<MapWindow | null>(null);
@@ -216,7 +220,8 @@ export default function App() {
   const view = zoomFrame ?? window ?? { row: 0, col: 0, size };
   const { row, col, size: viewSize } = view;
   const zooming = zoomFrame !== null;
-  const previewing = zooming;
+  const previewing = zooming || panning || wheelPreview;
+  const cameraLocked = running || zooming || Boolean(comparison || computing || candidate);
   const fullSamples = gpuMap?.frame.fullFirstFlips;
   const samples = fullSamples ?? gpuMap?.frame.firstFlips;
   const sourceSize = gpuMap && !fullSamples ? previewSize(size) : size;
@@ -286,6 +291,53 @@ export default function App() {
 
   useEffect(() => {
     const canvas = mapCanvas.current;
+    if (!canvas || cameraLocked) return;
+    let settle: number | undefined;
+
+    function zoomWithWheel(event: WheelEvent) {
+      if (!event.deltaY || event.ctrlKey) return;
+      event.preventDefault();
+      if (gesture.current) return;
+
+      const rect = canvas!.getBoundingClientRect();
+      const fraction = (position: number, length: number) => Math.min(1, Math.max(0, position / length));
+      const col = fraction(event.clientX - rect.left, rect.width);
+      const row = 1 - fraction(event.clientY - rect.top, rect.height);
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
+      const delta = Math.min(160, Math.max(-160, event.deltaY * unit));
+      const scale = Math.exp(delta * 0.004);
+      if (settle === undefined) setWheelPreview(true);
+      globalThis.clearTimeout(settle);
+      settle = globalThis.setTimeout(() => {
+        settle = undefined;
+        setWheelPreview(false);
+      }, 120);
+
+      setWindow((current) => {
+        const from = current ?? { row: 0, col: 0, size };
+        const scaled = Math.round(from.size * scale);
+        const nextSize = Math.min(size, Math.max(Math.min(MIN_WINDOW, size),
+          scaled === from.size ? scaled + Math.sign(delta) : scaled));
+        if (nextSize === from.size) return current;
+        if (nextSize === size) return null;
+
+        const shift = from.size - nextSize;
+        return panWindow({ ...from, size: nextSize }, size, Math.round(shift * row), Math.round(shift * col));
+      });
+    }
+
+    canvas.addEventListener("wheel", zoomWithWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener("wheel", zoomWithWheel);
+      if (settle !== undefined) {
+        globalThis.clearTimeout(settle);
+        setWheelPreview(false);
+      }
+    };
+  }, [map, size, cameraLocked]);
+
+  useEffect(() => {
+    const canvas = mapCanvas.current;
     if (!saved || !canvas || !pixels) return;
     const ctx = canvas.getContext("2d");
     if (!previewing) ctx?.clearRect(0, 0, pixels, pixels);
@@ -313,6 +365,8 @@ export default function App() {
   const clearSelection = useCallback(() => {
     cancelPlayback();
     cancelAnimationFrame(zoomRequest.current);
+    gesture.current = null;
+    setPanning(false);
     setZoomFrame(null);
     animationJob.current = null;
     setCell(null);
@@ -669,29 +723,48 @@ export default function App() {
   }
 
   function beginGesture(event: PointerEvent<HTMLCanvasElement>) {
-    if (event.button !== 0 || !event.isPrimary || !pixels || zooming || comparison || computing) return;
+    const rightButton = event.pointerType === "mouse" && event.button === 2;
+    if ((!rightButton && event.button !== 0) || !event.isPrimary || !pixels || cameraLocked || gesture.current) return;
+    if (rightButton && !window) return;
+
+    const start = { id: event.pointerId, x: event.clientX, y: event.clientY };
     event.currentTarget.setPointerCapture(event.pointerId);
-    gesture.current = {
-      id: event.pointerId, x: event.clientX, y: event.clientY,
-      mode: window && !running && !canPlace ? dragMode : "select",
-    };
+    if (rightButton || (window && !canPlace && dragMode === "pan")) {
+      gesture.current = { ...start, mode: "pan", view };
+      setPanning(true);
+    } else {
+      gesture.current = { ...start, mode: "select" };
+    }
   }
 
   function updateGesture(event: PointerEvent<HTMLCanvasElement>) {
+    const start = gesture.current;
+    if (start?.mode === "pan") {
+      if (start.id !== event.pointerId) return;
+      const rect = event.currentTarget.getBoundingClientRect();
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      const next = panWindow(start.view, size,
+        Math.round(dy * start.view.size / rect.height), Math.round(-dx * start.view.size / rect.width));
+      setWindow((current) => current?.row === next.row && current.col === next.col ? current : next);
+      return;
+    }
     if (canPlace) setRegionAnchor(worldCell(pixelAt(event)));
+  }
+
+  function cancelGesture(event: PointerEvent<HTMLCanvasElement>) {
+    if (gesture.current?.id !== event.pointerId) return;
+    gesture.current = null;
+    setPanning(false);
   }
 
   function endGesture(event: PointerEvent<HTMLCanvasElement>) {
     const start = gesture.current;
     if (!start || start.id !== event.pointerId) return;
-    gesture.current = null;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    if (Math.hypot(dx, dy) < 4) {
-      if (start.mode === "select") choosePoint(worldCell(pixelAt(event)));
-    } else if (start.mode === "pan") {
-      const rect = event.currentTarget.getBoundingClientRect();
-      panMap(Math.round(dy * viewSize / rect.height), Math.round(-dx * viewSize / rect.width));
+    if (start.mode === "pan") updateGesture(event);
+    cancelGesture(event);
+    if (start.mode === "select" && event.button === 0 && Math.hypot(event.clientX - start.x, event.clientY - start.y) < 4) {
+      choosePoint(worldCell(pixelAt(event)));
     }
   }
 
@@ -784,15 +857,17 @@ export default function App() {
       <div ref={setMapFrame} className="map-frame" aria-busy={zooming}>
         <canvas
           ref={mapCanvas}
-          className={"map " + (saved && viewSize > pixels ? "averaged " : "") + (dragMode === "pan" && canPan ? "pan" : "")}
+          className={"map " + (saved && viewSize > pixels ? "averaged " : "")
+            + (panning ? "dragging" : dragMode === "pan" && canPan ? "pan" : "")}
           width={pixels}
           height={pixels}
           tabIndex={comparison ? -1 : 0}
           onPointerDown={beginGesture}
           onPointerMove={updateGesture}
           onPointerUp={endGesture}
-          onPointerCancel={() => { gesture.current = null; }}
-          onLostPointerCapture={() => { gesture.current = null; }}
+          onPointerCancel={cancelGesture}
+          onLostPointerCapture={cancelGesture}
+          onContextMenu={(event) => event.preventDefault()}
           onKeyDown={mapKey}
           aria-label="First-flip map"
           aria-describedby={comparison || computing || zooming ? undefined : "map-instructions"}
@@ -895,7 +970,7 @@ export default function App() {
               <button type="button" aria-pressed={nativeResolution} disabled={!canInspect}
                 onClick={() => nativeDetail()}>Native detail</button>
             </div>
-            <p id={page === "map" ? "map-instructions" : undefined} className="map-hint">Use the map controls to zoom or pan.</p>
+            <p id={page === "map" ? "map-instructions" : undefined} className="map-hint">Scroll to zoom. Right-drag to pan.</p>
           </div>}
           {(comparison || computing > 0 || zooming) && <div className="map-playback">
             {comparison && mapFrame && <PendulumComparison key={comparison.id}

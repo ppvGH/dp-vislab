@@ -265,7 +265,7 @@ canvas { display: block; width: 100%; height: auto; background: #fff; }
 }
 .map.averaged { image-rendering: auto; }
 .map.pan { cursor: grab; }
-.map.pan:active { cursor: grabbing; }
+.map.dragging { cursor: grabbing; }
 .region-box {
   position: absolute;
   box-sizing: border-box;
