@@ -68,14 +68,18 @@ type GenerationRun = {
   pausedMs: number;
 };
 
+function resizeMapCanvas(canvas: HTMLCanvasElement, pixels: number) {
+  if (canvas.width !== pixels) canvas.width = pixels;
+  if (canvas.height !== pixels) canvas.height = pixels;
+}
+
 function drawMap(
-  canvas: HTMLCanvasElement, view: MapWindow, colors: Uint8ClampedArray,
+  canvas: HTMLCanvasElement, pixels: number, view: MapWindow, colors: Uint8ClampedArray,
   sampleAt: (cell: Cell) => number, steps: number, pending: boolean, selected: Cell | null,
 ) {
   const ctx = canvas.getContext("2d");
-  if (!ctx) return;
+  if (!ctx || !pixels) return;
 
-  const pixels = canvas.width;
   const image = ctx.createImageData(pixels, pixels);
   for (let y = 0; y < pixels; y++) {
     for (let x = 0; x < pixels; x++) {
@@ -89,6 +93,7 @@ function drawMap(
       image.data[pixel + 3] = 255;
     }
   }
+  resizeMapCanvas(canvas, pixels);
   ctx.putImageData(image, 0, 0);
   if (!selected) return;
 
@@ -245,15 +250,24 @@ export default function App() {
 
     const worker = new Worker(new URL("./saved-map.worker.ts", import.meta.url), { type: "module" });
     savedWorker.current = worker;
+    let displayedRaster = -1;
     worker.onmessage = ({ data }: MessageEvent<SavedMapEvent>) => {
       if (data.type === "progress") {
         setLoadedRows(data.rows);
       } else if (data.type === "error") {
         setSavedError(data.message);
       } else if (data.id === rasterId.current) {
-        const ctx = mapCanvas.current?.getContext("2d");
+        const canvas = mapCanvas.current;
+        const ctx = canvas?.getContext("2d");
+        if (!canvas || !ctx) return;
         const image = new ImageData(new Uint8ClampedArray(data.buffer), data.width, data.height);
-        ctx?.putImageData(image, 0, data.top);
+        if (displayedRaster !== data.id) {
+          // Changing the backing size clears it. Do it only when the replacement pixels arrive.
+          resizeMapCanvas(canvas, data.width);
+          if (data.height !== data.width) ctx.clearRect(0, 0, data.width, data.width);
+          displayedRaster = data.id;
+        }
+        ctx.putImageData(image, 0, data.top);
       }
     };
     worker.onerror = (event) => setSavedError(event.message || "The saved map worker stopped.");
@@ -337,10 +351,7 @@ export default function App() {
   }, [map, size, cameraLocked]);
 
   useEffect(() => {
-    const canvas = mapCanvas.current;
-    if (!saved || !canvas || !pixels) return;
-    const ctx = canvas.getContext("2d");
-    if (!previewing) ctx?.clearRect(0, 0, pixels, pixels);
+    if (!saved || !pixels) return;
     const id = ++rasterId.current;
     savedWorker.current?.postMessage({
       type: "render", id, view: { row, col, size: viewSize }, pixels, steps, preview: previewing,
@@ -351,7 +362,7 @@ export default function App() {
   useEffect(() => {
     const canvas = mapCanvas.current;
     if (!map || !canvas || saved) return;
-    drawMap(canvas, { row, col, size: viewSize }, colors, (point) => {
+    drawMap(canvas, pixels, { row, col, size: viewSize }, colors, (point) => {
       if (samples) return samples[sampledIndex(point, size, sourceSize)];
       const time = map.first_flip_s[point.row][point.col];
       return time === null ? 0 : Math.round(time / dt);
@@ -859,8 +870,6 @@ export default function App() {
           ref={mapCanvas}
           className={"map " + (saved && viewSize > pixels ? "averaged " : "")
             + (panning ? "dragging" : dragMode === "pan" && canPan ? "pan" : "")}
-          width={pixels}
-          height={pixels}
           tabIndex={comparison ? -1 : 0}
           onPointerDown={beginGesture}
           onPointerMove={updateGesture}

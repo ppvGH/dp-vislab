@@ -258,6 +258,8 @@ input[type="range"] { accent-color: var(--primary); }
 canvas { display: block; width: 100%; height: auto; background: #fff; }
 .map-frame { position: relative; border: 1px solid var(--line); border-radius: 7px; }
 .map {
+  aspect-ratio: 1;
+  background: #101a21;
   cursor: crosshair;
   border-radius: inherit;
   image-rendering: pixelated;
