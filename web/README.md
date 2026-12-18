@@ -45,7 +45,8 @@ no flip by the selected horizon.
 On **Time to first flip**, open **Animations** and choose a mode.
 
 - **Single pendulum animation** accepts a map cell or two initial angles
-  in degrees. Confirm to zoom smoothly into the native grid. After the map
+  in degrees or radians. Switching units converts any values already entered.
+  The confirmation and axes show degrees. Confirm to zoom into the grid. After the map
   darkens, press Enter or select **Play**.
   A white trail follows the tip of the second arm, and the pendulum has an
   outline to keep its first-flip color visible against the map.
@@ -175,15 +176,19 @@ available horizon. Both sliders run from 10 to 70 seconds. The time-step menu
 offers 0.01 s (faster, default) and 0.001 s (more accurate) for the next live
 run. **Info → Current map** shows the stored simulation time, step, and precision.
 
-The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, and
-4,096 cells per side for live generation. Live availability depends on the
-graphics adapter's buffer limits. The preview of a grid above 512 cells per
-side displays representative cells while computing. The GPU advances in
-bounded dispatches and sends back only the samples needed for each preview.
-The completed map includes every cell, so zooming reveals additional data.
+The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, 4,096,
+and 8,192 cells per side for live generation. If the grid exceeds the
+GPU buffer budget, the browser first animates a preview sampled at native cell
+coordinates. It then computes every native cell in horizontal stripes. The
+progress bar includes this refinement, and native selection is available when
+it finishes. Timing for these grids extrapolates from a smaller WebGPU
+benchmark. A generated 8K map uses 128 MiB of browser memory, or 256 MiB
+when the horizon exceeds 65,535 integration steps. Generated maps are held
+in the browser for the current page session.
 Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
-**Reset zoom** to return to a wider view. The same controls work on the
-saved JSON snapshot and on the native tiled map.
+**Reset zoom** to return to a wider view. The same controls work on small
+grids, the saved JSON snapshot, and the native tiled map. **Native detail**
+magnifies the region further if the current view already shows each cell.
 
 **Select map → Use saved map (8K, Δt 0.01 s)** opens the whole native grid. A
 web worker loads the native tiles and paints each completed strip. Every

@@ -11,7 +11,7 @@ struct Parameters {
     capture: u32,
     dispatch_width: u32,
     view_width: u32,
-    capture_stride: u32,
+    sample_stride: u32, // Cell spacing for maps, step spacing for trajectory capture.
     capture_end: u32,
 }
 
@@ -51,6 +51,17 @@ fn initial_state(index: u32) -> vec4f {
     return vec4f(angles, 0.0, 0.0);
 }
 
+fn map_cell(index: u32) -> u32 {
+    let stride = settings.sample_stride;
+    if stride <= 1u {
+        return settings.first_cell + index;
+    }
+    let width = settings.width / stride;
+    let row = index / width * stride + stride / 2u;
+    let col = index % width * stride + stride / 2u;
+    return row * settings.width + col;
+}
+
 fn store_flip(index: u32, sample: u32) {
     first_flips[index] = sample;
     if settings.view_width == 0u {
@@ -79,7 +90,7 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
 
     var state: vec4f;
     if settings.start_step == 0u {
-        state = initial_state(settings.first_cell + index);
+        state = initial_state(map_cell(index));
         if capture {
             trajectory[0] = state;
         }
@@ -118,7 +129,7 @@ fn capture_many(@builtin(global_invocation_id) id: vec3u) {
         state = pendulums[index];
     }
     var flip = first_flips[index];
-    let stride = settings.capture_stride;
+    let stride = settings.sample_stride;
     for (var step = settings.start_step + 1u; step <= settings.end_step; step++) {
         state = rk4(state, settings.dt);
         if flip == 0u && any(abs(state.xy) > vec2f(PI)) {

@@ -40,6 +40,7 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 
 const MAX_DURATION = 70;
 type AnimationPage = "map" | "single" | "multiple";
+type AngleUnit = "degrees" | "radians";
 type Selection = { cell: Cell; angles?: [number, number] };
 type AnimationJob = {
   count: number;
@@ -157,6 +158,7 @@ export default function App() {
   const [comparison, setComparison] = useState<{ id: number; animation: PendulumAnimation } | null>(null);
   const [computing, setComputing] = useState(0);
   const [page, setPage] = useState(currentPage);
+  const [angleUnit, setAngleUnit] = useState<AngleUnit>("degrees");
   const [dragMode, setDragMode] = useState<"select" | "pan">("select");
   const [panning, setPanning] = useState(false);
   const [wheelPreview, setWheelPreview] = useState(false);
@@ -480,7 +482,7 @@ export default function App() {
     const total = Math.round(duration / dt);
     const pixels = previewSize(size);
     setGpuMap({ size, dt, steps: total, frame: { step: 0, firstFlips: new Uint32Array(pixels ** 2) }, remaining: estimate.seconds });
-    let measuredFrom: { at: number; step: number } | null = null;
+    let measuredFrom: { at: number; progress: number } | null = null;
     let completedMap: GpuMap | null = null;
 
     async function waitUntilRunning() {
@@ -493,13 +495,14 @@ export default function App() {
       for await (const frame of generateGpuMap(size, dt, total, signal, waitUntilRunning)) {
         await waitUntilRunning();
         const now = performance.now() - run.pausedMs;
-        const complete = frame.step === total;
-        const remaining = complete ? null : measuredFrom && frame.step > measuredFrom.step
-          ? Math.max(0, now - measuredFrom.at) / 1000 * (total - frame.step) / (frame.step - measuredFrom.step)
+        const progress = frame.progress ?? frame.step / total;
+        const complete = progress === 1;
+        const remaining = complete ? null : measuredFrom && progress > measuredFrom.progress
+          ? Math.max(0, now - measuredFrom.at) / 1000 * (1 - progress) / (progress - measuredFrom.progress)
           : estimate.seconds;
         const nextMap = { size, dt, steps: total, frame, remaining };
         setGpuMap(nextMap);
-        measuredFrom ??= { at: now, step: frame.step };
+        if (frame.progress === undefined || frame.step === total) measuredFrom ??= { at: now, progress };
         if (complete) completedMap = nextMap;
         else await nextFrame(signal);
       }
@@ -565,8 +568,13 @@ export default function App() {
   }
 
   function nativeDetail(point = cell ?? viewCenter()) {
-    const extent = Math.min(viewSize, detailPixels);
-    setWindow(centeredSquare({ row: 0, col: 0, size }, point, extent));
+    setWindow(nativeWindow(point, viewSize));
+  }
+
+  function nativeWindow(point: Cell, currentSide: number, maxSide = detailPixels) {
+    const zoomSide = Math.max(Math.min(MIN_WINDOW, currentSide), Math.ceil(currentSide / 2));
+    const extent = currentSide > maxSide ? maxSide : zoomSide;
+    return centeredSquare({ row: 0, col: 0, size }, point, extent);
   }
 
   function resetZoom() {
@@ -654,8 +662,7 @@ export default function App() {
 
   function playSingle(selection: Selection, demo = false) {
     const angles = selection.angles ?? anglesAt(selection.cell);
-    const extent = Math.min(demo ? size : viewSize, detailPixels);
-    const target = centeredSquare({ row: 0, col: 0, size }, selection.cell, extent);
+    const target = nativeWindow(selection.cell, demo ? size : viewSize);
     startAnimation(target, 1, async (signal, playbackSteps, palette) => {
       const { row, col } = selection.cell;
       const [trajectory, mapSamples] = await Promise.all([
@@ -673,8 +680,7 @@ export default function App() {
   }
 
   function regionView(point: Cell): MapWindow {
-    const extent = Math.min(size, detailPixels, REGION_VIEW_SIDE);
-    return centeredSquare({ row: 0, col: 0, size }, point, extent);
+    return nativeWindow(point, Math.min(viewSize, size), Math.min(detailPixels, REGION_VIEW_SIDE));
   }
 
   function playRegion(point: Cell, selectionView = view, autoPlay = false) {
@@ -735,10 +741,22 @@ export default function App() {
   function chooseAngles(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
-    const angles: [number, number] = [
-      Number(data.get("theta1")) * Math.PI / 180, Number(data.get("theta2")) * Math.PI / 180,
-    ];
+    const theta1 = Number(data.get("theta1"));
+    const theta2 = Number(data.get("theta2"));
+    const angles: [number, number] = angleUnit === "radians" ? [theta1, theta2]
+      : [theta1 / 180 * Math.PI, theta2 / 180 * Math.PI];
     setCandidate({ cell: cellAtAngles(angles), angles });
+  }
+
+  function changeAngleUnit(unit: AngleUnit, form: HTMLFormElement | null) {
+    if (unit === angleUnit) return;
+    for (const name of ["theta1", "theta2"]) {
+      const input = form?.elements.namedItem(name);
+      if (!(input instanceof HTMLInputElement) || !Number.isFinite(input.valueAsNumber)) continue;
+      const value = input.valueAsNumber;
+      input.value = String(unit === "radians" ? value / 180 * Math.PI : value / Math.PI * 180);
+    }
+    setAngleUnit(unit);
   }
 
   function pixelAt(event: PointerEvent<HTMLCanvasElement>): Cell {
@@ -867,6 +885,8 @@ export default function App() {
   const canPan = Boolean(window) && !canPlace && !zooming;
   const accumulating = Boolean(saved && loadedRows < saved.size);
   const mapDuration = Number((availableSteps * dt).toPrecision(6));
+  const angleLabel = angleUnit === "radians" ? "rad" : "°";
+  const angleLimit = angleUnit === "radians" ? Math.PI : 180;
   const title = page === "single" ? "Single pendulum animation"
     : page === "multiple" ? "Multiple pendulums animation" : "Time to first flip";
 
@@ -962,8 +982,13 @@ export default function App() {
           onGenerate={() => setGeneratorOpen(true)} info={info} />
           : <div className="map-animation-settings">
             {page === "single" && !comparison && !computing && !zooming && <form className="angle-entry" onSubmit={chooseAngles}>
-              <label>θ₁ (°) <input name="theta1" type="number" min={-180} max={180} step="any" required /></label>
-              <label>θ₂ (°) <input name="theta2" type="number" min={-180} max={180} step="any" required /></label>
+              <select aria-label="Angle unit" value={angleUnit}
+                onChange={(event) => changeAngleUnit(event.currentTarget.value as AngleUnit, event.currentTarget.form)}>
+                <option value="degrees">Degrees</option>
+                <option value="radians">Radians</option>
+              </select>
+              <label>θ₁ ({angleLabel}) <input name="theta1" type="number" min={-angleLimit} max={angleLimit} step="any" required /></label>
+              <label>θ₂ ({angleLabel}) <input name="theta2" type="number" min={-angleLimit} max={angleLimit} step="any" required /></label>
               <button type="submit" disabled={!canInspect}>Use angles</button>
             </form>}
             <section className="animation-instructions" aria-labelledby="animation-instructions-title">
@@ -1008,7 +1033,7 @@ export default function App() {
               <button type="button" className="zoom-button" aria-label="Zoom out" title="Zoom out" disabled={running || !window} onClick={zoomOut}>−</button>
               <button type="button" className="zoom-button" aria-label="Zoom in" title="Zoom in" disabled={running || viewSize <= MIN_WINDOW} onClick={zoomIn}>+</button>
               <button type="button" disabled={running || !window} onClick={resetZoom}>Reset zoom</button>
-              <button type="button" aria-pressed={nativeResolution} disabled={!canInspect}
+              <button type="button" aria-pressed={nativeResolution} disabled={!canInspect || viewSize <= MIN_WINDOW}
                 onClick={() => nativeDetail()}>Native detail</button>
             </div>
             <p id={page === "map" ? "map-instructions" : undefined} className="map-hint">Scroll to zoom. Right-drag to pan.</p>
@@ -1031,7 +1056,11 @@ export default function App() {
       </div>
       {generatorOpen && <GenerateMapDialog config={generationConfig} maxDuration={MAX_DURATION}
         gpuName={gpuName} gpuLimit={gpu?.gridLimit} estimate={estimate} status={generationStatus}
-        progress={gpuMap && { completed: gpuMap.frame.step, total: gpuMap.steps, remaining: gpuMap.remaining }}
+        progress={gpuMap && {
+          fraction: gpuMap.frame.progress ?? gpuMap.frame.step / gpuMap.steps,
+          refining: gpuMap.frame.progress !== undefined && gpuMap.frame.step === gpuMap.steps && !gpuMap.frame.fullFirstFlips,
+          remaining: gpuMap.remaining,
+        }}
         error={generationError} onConfigChange={changeGenerationConfig} onEstimate={estimateMap}
         onStart={generateMap} onPause={toggleGenerationPause} onStop={stopGeneration}
         onClose={() => setGeneratorOpen(false)} />}

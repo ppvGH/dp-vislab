@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
+import { GPU_GRID_SIZES } from "./webgpu";
 
-const GRIDS = [96, 512, 1024, 2048, 4096];
 const TIME_STEPS = [
   { value: 0.01, label: "0.01 (faster)" },
   { value: 0.001, label: "0.001 (more accurate)" },
@@ -17,7 +17,7 @@ type Props = {
   gpuLimit: number | undefined;
   estimate: GenerationEstimate;
   status: GenerationStatus;
-  progress: { completed: number; total: number; remaining: number | null } | null;
+  progress: { fraction: number; refining: boolean; remaining: number | null } | null;
   error: string;
   onConfigChange: (config: GenerationConfig) => void;
   onEstimate: () => void;
@@ -53,6 +53,8 @@ export function GenerateMapDialog({
   const active = status === "running" || status === "paused";
   const measuring = estimate?.state === "measuring";
   const supported = gpuLimit !== undefined && config.size <= gpuLimit;
+  const steps = Math.round(config.duration / config.dt);
+  const resultMiB = config.size ** 2 * (steps <= 65535 ? 2 : 4) / 2 ** 20;
 
   return <>
     <dialog ref={modal} className="generate-dialog" aria-labelledby="generate-title"
@@ -68,8 +70,9 @@ export function GenerateMapDialog({
           <label htmlFor="generate-grid">Grid size</label>
           <select id="generate-grid" value={config.size} disabled={active}
             onChange={(event) => onConfigChange({ ...config, size: Number(event.target.value) })}>
-            {GRIDS.map(size => <option key={size} value={size}>{size} × {size}{size === 96 ? " (test)" : ""}</option>)}
+            {GPU_GRID_SIZES.map(size => <option key={size} value={size}>{size} × {size}{size === 96 ? " (test)" : ""}</option>)}
           </select>
+          {config.size > 4096 && <p className="map-hint">Preview first, then native detail. Full map uses {resultMiB} MiB of browser memory.</p>}
         </div>
         <div className="map-setting">
           <label htmlFor="generate-step">Time step (s)</label>
@@ -95,9 +98,10 @@ export function GenerateMapDialog({
                   : "Estimate the generation time before starting."}
       </div>}
       {status && progress && <div className="generate-progress">
-        <p>{status === "paused" ? "Paused" : status === "stopped" ? "Stopped" : status === "completed" ? "Complete" : "Generating map…"}</p>
-        <progress aria-label="Map generation progress" value={progress.completed} max={progress.total} />
-        <span>{Math.floor(progress.completed / progress.total * 100)}%</span>
+        <p>{status === "paused" ? "Paused" : status === "stopped" ? "Stopped" : status === "completed" ? "Complete"
+          : progress.refining ? "Computing native detail…" : "Generating map…"}</p>
+        <progress aria-label="Map generation progress" value={progress.fraction} max={1} />
+        <span>{Math.floor(progress.fraction * 100)}%</span>
         {active && <p>{progress.remaining === null ? "Calculating time remaining…" : "Estimated time remaining " + formatTime(progress.remaining)}</p>}
       </div>}
       {error && <p className="map-status" role="alert">{error}</p>}

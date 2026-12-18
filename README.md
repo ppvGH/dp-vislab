@@ -22,7 +22,7 @@ initial angles.
 
 The web demo opens an 8,192 × 8,192 map of first-flip times at 70 seconds.
 From **Animations**, choose **Single pendulum animation** to replay a map
-cell or enter initial angles in degrees. Choose **Multiple pendulums
+cell or enter initial angles in degrees or radians. Choose **Multiple pendulums
 animation** to sample a square region and replay up to 676 pendulums on one
 clock. Select **Watch demo** in either mode to see a preset after the animated
 zoom and fade. Both modes offer pause, restart, and seeking.

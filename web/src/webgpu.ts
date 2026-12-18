@@ -3,13 +3,15 @@ import { playbackFrameCount, playbackStride, type RegionMotion, type State, type
 import type { Cell } from "./map-view";
 
 export const WEBGPU_PRECISION = "float32";
+export const GPU_GRID_SIZES = [96, 512, 1024, 2048, 4096, 8192] as const;
 export type GpuSupport = { gridLimit: number; adapterName: string | null };
 
 export type GpuMapFrame = {
   step: number;
   firstFlips: Uint32Array;
   adapterName?: string;
-  fullFirstFlips?: Uint32Array;
+  fullFirstFlips?: Uint16Array | Uint32Array;
+  progress?: number;
 };
 
 type Engine = { device: GPUDevice; pipeline: GPUComputePipeline; capturePipeline: GPUComputePipeline };
@@ -18,7 +20,8 @@ const WORKGROUP_SIZE = 64;
 const STATE_BYTES = 16; // vec4f in WGSL.
 const SAMPLE_BYTES = Uint32Array.BYTES_PER_ELEMENT;
 const PARAMETER_BYTES = 48;
-const MAX_LIVE_SIZE = 4096;
+const MAX_GPU_BATCH_CELLS = 4096 ** 2;
+const MAX_GRID_SIZE = GPU_GRID_SIZES[GPU_GRID_SIZES.length - 1];
 let adapterRequest: Promise<GPUAdapter | null> | undefined;
 let engine: Promise<Engine> | undefined;
 
@@ -28,7 +31,7 @@ function requestAdapter(): Promise<GPUAdapter | null> {
 }
 
 function bufferLimit(limits: GPUSupportedLimits): number {
-  return Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize, MAX_LIVE_SIZE ** 2 * STATE_BYTES);
+  return Math.min(limits.maxBufferSize, limits.maxStorageBufferBindingSize, MAX_GPU_BATCH_CELLS * STATE_BYTES);
 }
 
 function adapterName(info: GPUAdapterInfo | undefined): string {
@@ -41,7 +44,7 @@ export async function gpuSupport(): Promise<GpuSupport> {
   const adapter = await requestAdapter();
   if (!adapter) return { gridLimit: 0, adapterName: null };
   return {
-    gridLimit: Math.floor(Math.sqrt(bufferLimit(adapter.limits) / STATE_BYTES)),
+    gridLimit: MAX_GRID_SIZE,
     adapterName: adapterName(adapter.info),
   };
 }
@@ -98,14 +101,15 @@ function prepareSimulation(
   firstCell: number,
   dt: number,
   captureSteps: number | null,
+  { sampleStride = 1, stripe = false }: { sampleStride?: number; stripe?: boolean } = {},
 ) {
   if (count * STATE_BYTES > bufferLimit(device.limits)) {
     throw new Error("This grid exceeds the storage limit of the WebGPU device.");
   }
-  const visible = captureSteps === null ? previewSize(size) : 1;
+  const visible = captureSteps === null && !stripe ? previewSize(size) : 1;
   const flipBytes = visible ** 2 * SAMPLE_BYTES;
   const fullBytes = count * SAMPLE_BYTES;
-  const downsample = captureSteps === null && visible < size;
+  const downsample = captureSteps === null && !stripe && sampleStride === 1 && visible < size;
   const groups = Math.ceil(count / WORKGROUP_SIZE);
   const groupsX = Math.min(groups, 1024);
   const groupsY = Math.ceil(groups / groupsX);
@@ -119,6 +123,7 @@ function prepareSimulation(
   words.setUint32(24, Number(captureSteps !== null), true);
   words.setUint32(28, groupsX * WORKGROUP_SIZE, true);
   words.setUint32(32, downsample ? visible : 0, true);
+  words.setUint32(36, sampleStride, true);
 
   const uniform = device.createBuffer({
     size: PARAMETER_BYTES, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
@@ -149,7 +154,7 @@ function prepareSimulation(
     waitUntilRunning?: () => Promise<void>,
   ): Promise<ArrayBuffer> {
     signal.throwIfAborted();
-    const fullReadback = complete && downsample
+    const fullReadback = complete && (downsample || stripe)
       ? device.createBuffer({ size: flipBytes + fullBytes, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST })
       : null;
     const target = fullReadback ?? readback;
@@ -199,8 +204,8 @@ function prepareSimulation(
   };
 }
 
-function mapBatchSize(size: number): number {
-  return Math.max(1, Math.floor(16_000_000 / size ** 2));
+function mapBatchSize(cells: number): number {
+  return Math.max(1, Math.floor(16_000_000 / cells));
 }
 
 function mapFrameSize(steps: number): number {
@@ -229,8 +234,15 @@ export async function estimateGpuMapSeconds(
   size: number, dt: number, steps: number, signal: AbortSignal,
 ): Promise<number> {
   const activeEngine = await getEngine(signal);
+  if (size > MAX_GRID_SIZE) throw new RangeError("This grid exceeds the largest supported map size.");
+  const batchSide = Math.floor(Math.sqrt(bufferLimit(activeEngine.device.limits) / STATE_BYTES));
+  if (size > batchSide) {
+    const seconds = await estimateGpuMapSeconds(batchSide, dt, steps, signal);
+    return seconds * (size / batchSide) ** 2;
+  }
+
   const width = Math.min(size, 128);
-  const batch = mapBatchSize(size);
+  const batch = mapBatchSize(size ** 2);
   // Use the generator's queue pacing so the timing includes browser/GPU synchronization.
   const waitUntilRunning = async () => { signal.throwIfAborted(); };
   if (size === width || steps <= batch * 24) {
@@ -243,7 +255,7 @@ export async function estimateGpuMapSeconds(
   const profile = prepareSimulation(activeEngine, width, width ** 2, 0, dt, null);
   let samples: Uint32Array;
   try {
-    samples = new Uint32Array(await profile.advance(0, steps, mapBatchSize(width), signal, true));
+    samples = new Uint32Array(await profile.advance(0, steps, mapBatchSize(width ** 2), signal, true));
   } finally {
     profile.dispose();
   }
@@ -283,30 +295,85 @@ export async function estimateGpuMapSeconds(
   }
 }
 
-export async function* generateGpuMap(
-  size: number, dt: number, steps: number, signal: AbortSignal, waitUntilRunning?: () => Promise<void>,
-): AsyncGenerator<GpuMapFrame> {
-  const activeEngine = await getEngine(signal);
-  const name = adapterName(activeEngine.device.adapterInfo ?? (await requestAdapter())?.info);
-  const simulation = prepareSimulation(activeEngine, size, size * size, 0, dt, null);
-  const pixels = previewSize(size);
-  const batchSize = mapBatchSize(size);
-  const frameSize = mapFrameSize(steps);
+async function* advanceMap(
+  simulation: ReturnType<typeof prepareSimulation>, steps: number, frameSize: number, batchSize: number,
+  signal: AbortSignal, waitUntilRunning?: () => Promise<void>,
+) {
   try {
     let start = 0;
     do {
       const interval = start === 0 ? Math.min(batchSize, frameSize) : frameSize;
       const step = Math.min(start + interval, steps);
       const data = await simulation.advance(start, step, batchSize, signal, step === steps, waitUntilRunning);
-      const firstFlips = new Uint32Array(data, 0, pixels ** 2);
-      const fullFirstFlips = step !== steps ? undefined : pixels === size
-        ? firstFlips
-        : new Uint32Array(data, firstFlips.byteLength, size ** 2);
-      yield { step, firstFlips, fullFirstFlips, adapterName: name };
+      yield { step, data };
       start = step;
     } while (start < steps);
   } finally {
     simulation.dispose();
+  }
+}
+
+async function* generateStripedMap(
+  engine: Engine, size: number, dt: number, steps: number, signal: AbortSignal, name: string,
+  waitUntilRunning = async () => { signal.throwIfAborted(); },
+): AsyncGenerator<GpuMapFrame> {
+  const pixels = previewSize(size);
+  const previewCells = pixels ** 2;
+  const capacity = bufferLimit(engine.device.limits) / STATE_BYTES;
+  const stripeRows = Math.floor(capacity / size);
+  const stripeFrameSize = mapFrameSize(steps * Math.ceil(size / stripeRows));
+  const totalCells = previewCells + size ** 2;
+  const horizon = Math.max(1, steps);
+  const overview = prepareSimulation(engine, size, previewCells, 0, dt, null, { sampleStride: size / pixels });
+  let firstFlips: Uint32Array = new Uint32Array(0);
+  for await (const { step, data } of advanceMap(
+    overview, steps, mapFrameSize(steps), mapBatchSize(previewCells), signal, waitUntilRunning,
+  )) {
+    firstFlips = new Uint32Array(data);
+    yield { step, firstFlips, adapterName: name, progress: previewCells * (step / horizon) / totalCells };
+  }
+
+  await waitUntilRunning();
+  signal.throwIfAborted();
+  const full = steps <= 65535 ? new Uint16Array(size ** 2) : new Uint32Array(size ** 2);
+  for (let row = 0; row < size; row += stripeRows) {
+    const offset = row * size;
+    const count = Math.min(stripeRows, size - row) * size;
+    const simulation = prepareSimulation(engine, size, count, offset, dt, null, { stripe: true });
+    for await (const { step, data } of advanceMap(
+      simulation, steps, stripeFrameSize, mapBatchSize(count), signal, waitUntilRunning,
+    )) {
+      if (step === steps) full.set(new Uint32Array(data, SAMPLE_BYTES), offset);
+      const complete = step === steps && offset + count === full.length;
+      const progress = (previewCells + offset + count * (step / horizon)) / totalCells;
+      yield {
+        step: steps, firstFlips, adapterName: name, progress: complete ? 1 : progress,
+        fullFirstFlips: complete ? full : undefined,
+      };
+    }
+  }
+}
+
+export async function* generateGpuMap(
+  size: number, dt: number, steps: number, signal: AbortSignal, waitUntilRunning?: () => Promise<void>,
+): AsyncGenerator<GpuMapFrame> {
+  if (size > MAX_GRID_SIZE) throw new RangeError("This grid exceeds the largest supported map size.");
+  const engine = await getEngine(signal);
+  const name = adapterName(engine.device.adapterInfo ?? (await requestAdapter())?.info);
+  if (size ** 2 * STATE_BYTES > bufferLimit(engine.device.limits)) {
+    yield* generateStripedMap(engine, size, dt, steps, signal, name, waitUntilRunning);
+    return;
+  }
+  const pixels = previewSize(size);
+  const simulation = prepareSimulation(engine, size, size ** 2, 0, dt, null);
+  for await (const { step, data } of advanceMap(
+    simulation, steps, mapFrameSize(steps), mapBatchSize(size ** 2), signal, waitUntilRunning,
+  )) {
+    const firstFlips = new Uint32Array(data, 0, pixels ** 2);
+    const fullFirstFlips = step !== steps ? undefined : pixels === size
+      ? firstFlips
+      : new Uint32Array(data, firstFlips.byteLength, size ** 2);
+    yield { step, firstFlips, fullFirstFlips, adapterName: name };
   }
 }
 

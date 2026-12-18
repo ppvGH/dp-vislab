@@ -112,6 +112,40 @@ async function testGenerationEstimate() {
   return report;
 }
 
+async function testStripedMap() {
+  const size = 8192;
+  const dt = 0.1;
+  const steps = 4;
+  const signal = new AbortController().signal;
+  const pixels = previewSize(size);
+  let latest = -1;
+  let refined = false;
+  for await (const frame of generateGpuMap(size, dt, steps, signal)) {
+    check(frame.progress !== undefined && frame.progress > latest && frame.progress <= 1,
+      "The 8K map did not report increasing progress across stripes");
+    latest = frame.progress;
+    check(frame.firstFlips.length === pixels ** 2, "The preview exceeded the display grid");
+    if (frame.progress < 1) {
+      check(!frame.fullFirstFlips, "The partial grid appeared as a completed map");
+      refined ||= frame.step === steps;
+      continue;
+    }
+
+    const full = frame.fullFirstFlips;
+    check(refined && full instanceof Uint16Array && full.length === size ** 2,
+      "The 8K map lost native samples or skipped the refinement phase");
+    check(frame.firstFlips.some(Boolean) && frame.firstFlips.every((sample, index) => {
+      const { row, col } = mapPixel({ row: 0, col: 0, size }, pixels, Math.floor(index / pixels), index % pixels);
+      return full[row * size + col] === sample;
+    }), "The 8K preview and native cells disagree");
+    for (const [row, col] of [[0, 2048], [2047, 8191], [4096, 0], [8191, 8191]]) {
+      const trajectory = await simulateGpuTrajectory(size, row, col, dt, steps, signal);
+      check(full[row * size + col] === trajectory.firstFlipSample, "A stripe used the wrong native coordinates");
+    }
+  }
+  check(latest === 1, "The 8K map never completed");
+}
+
 async function testScaling() {
   const size = 1024;
   if (await gpuGridLimit() >= size) {
@@ -202,8 +236,9 @@ async function testScaling() {
 const output = document.querySelector<HTMLElement>("#result")!;
 Promise.all([testMap(), testScaling(), testTimeSteps()]).then(async ([frames]) => {
   const report = await testGenerationEstimate();
+  await testStripedMap();
   output.dataset.result = "pass";
-  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, tile formats, region selection, zoom and matching trajectories. " + report + ".";
+  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, 8K generation, tile formats, region selection, zoom and matching trajectories. " + report + ".";
 }).catch((error: unknown) => {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);

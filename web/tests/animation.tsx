@@ -139,6 +139,7 @@ async function checkDemos() {
       if (location.hash !== `#${page}`) location.replace(`#${page}`);
       await until(() => host.querySelector("h1")?.textContent === title && demoButton()?.disabled === false,
         `${title} did not offer Watch demo`);
+      if (page === "single") await checkRadianEntry(host);
       const watch = demoButton();
       check(watch?.textContent === "Watch demo", `${title} has no Watch demo button`);
       watch.click();
@@ -167,6 +168,30 @@ async function checkDemos() {
   }
 }
 
+async function checkRadianEntry(host: HTMLElement) {
+  const form = host.querySelector<HTMLFormElement>(".angle-entry");
+  const unit = form?.querySelector<HTMLSelectElement>("select");
+  const theta1 = form?.querySelector<HTMLInputElement>("[name=theta1]");
+  const theta2 = form?.querySelector<HTMLInputElement>("[name=theta2]");
+  check(form && unit && theta1 && theta2, "Single did not offer an angle unit selector");
+  theta1.value = "90";
+  unit.value = "radians";
+  unit.dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => theta1.max === String(Math.PI), "The range did not update to radians");
+  check(theta1.valueAsNumber === Math.PI / 2, "Changing units altered the first angle");
+  theta2.value = String(-Math.PI / 4);
+  form.requestSubmit();
+  const confirmation = () => host.querySelector<HTMLDialogElement>(".confirm-pendulum[open]");
+  await until(confirmation, "Entering radians did not open the confirmation");
+  check(confirmation()?.textContent?.includes("θ₁ 90.00° · θ₂ -45.00°"), "Confirmation showed the wrong angles in degrees");
+  confirmation()?.querySelector("button")?.click();
+  await until(() => !confirmation(), "The angle confirmation did not close");
+  unit.value = "degrees";
+  unit.dispatchEvent(new Event("change", { bubbles: true }));
+  await until(() => theta2.max === "180", "The range did not return to degrees");
+  check(theta2.valueAsNumber === -45, "Returning to degrees altered the second angle");
+}
+
 const output = document.querySelector<HTMLElement>("#result");
 check(output, "Test result element is missing");
 try {
@@ -175,7 +200,7 @@ try {
   await checkPlayer(await checkWorker("float64"));
   await checkDemos();
   output.dataset.result = "pass";
-  output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, manual playback, and demo autoplay after the fade in both modes.";
+  output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, manual playback, radian entry, and demo autoplay after the fade in both modes.";
 } catch (error) {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);
