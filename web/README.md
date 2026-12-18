@@ -6,8 +6,11 @@ WebAssembly. Selections from a generated map use WebGPU.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
 
 Open **Select map → Generate**, choose **Grid size**, **Time step (s)**, and
-**Simulation time**, then select **Estimate time**. The browser runs a short WebGPU
-benchmark using the selected settings. Review the estimate and select
+**Simulation time**, then select **Estimate time**. For larger maps, the browser
+uses a coarse simulation to sample when cells stop at their first flip. It then
+times several short runs at the requested grid size with the amount of work
+expected at different points in the simulation. The result can vary with GPU
+load. Review the estimate and select
 **Start generation** when ready. The window shows progress and the estimated
 time remaining, with **Pause**, **Resume**, and **Stop** controls. It closes
 when the run completes. **Select map → Use last generated map** restores

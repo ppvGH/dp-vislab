@@ -125,7 +125,7 @@ function prepareSimulation(
   });
   const states = device.createBuffer({ size: count * STATE_BYTES, usage: GPUBufferUsage.STORAGE });
   const flips = device.createBuffer({
-    size: fullBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC,
+    size: fullBytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST,
   });
   const preview = device.createBuffer({
     size: downsample ? flipBytes : SAMPLE_BYTES,
@@ -194,6 +194,7 @@ function prepareSimulation(
 
   return {
     advance,
+    setFirstFlips: (samples: Uint32Array<ArrayBuffer>) => device.queue.writeBuffer(flips, 0, samples),
     dispose: () => [uniform, states, flips, history, preview, readback].forEach((buffer) => buffer.destroy()),
   };
 }
@@ -202,15 +203,81 @@ function mapBatchSize(size: number): number {
   return Math.max(1, Math.floor(16_000_000 / size ** 2));
 }
 
-export async function estimateGpuMapSeconds(size: number, dt: number, steps: number, signal: AbortSignal): Promise<number> {
+function mapFrameSize(steps: number): number {
+  return Math.max(1, Math.ceil(steps / 40));
+}
+
+// Expand a coarse flip map into the active/inactive pattern at a given step.
+// Adjacent cells stay adjacent, so a group of GPU lanes can skip work together.
+function seedBenchmarkFlips(
+  target: Uint32Array, size: number, profile: Uint32Array, width: number, step: number,
+) {
+  for (let row = 0; row < width; row++) {
+    const first = Math.ceil(row * size / width);
+    const end = Math.ceil((row + 1) * size / width);
+    const line = target.subarray(first * size, (first + 1) * size);
+    for (let col = 0; col < width; col++) {
+      const flip = profile[row * width + col];
+      line.fill(Number(flip > 0 && flip <= step),
+        Math.ceil(col * size / width), Math.ceil((col + 1) * size / width));
+    }
+    for (let dest = first + 1; dest < end; dest++) target.set(line, dest * size);
+  }
+}
+
+export async function estimateGpuMapSeconds(
+  size: number, dt: number, steps: number, signal: AbortSignal,
+): Promise<number> {
   const activeEngine = await getEngine(signal);
-  const simulation = prepareSimulation(activeEngine, size, size ** 2, 0, dt, null);
-  const probeSteps = Math.min(12, mapBatchSize(size), Math.max(1, Math.ceil(steps / 40)));
+  const width = Math.min(size, 128);
+  const batch = mapBatchSize(size);
+  // Use the generator's queue pacing so the timing includes browser/GPU synchronization.
+  const waitUntilRunning = async () => { signal.throwIfAborted(); };
+  if (size === width || steps <= batch * 24) {
+    const startedAt = performance.now();
+    for await (const frame of generateGpuMap(size, dt, steps, signal, waitUntilRunning)) {
+      if (frame.step === steps) return (performance.now() - startedAt) / 1000;
+    }
+  }
+
+  const profile = prepareSimulation(activeEngine, width, width ** 2, 0, dt, null);
+  let samples: Uint32Array;
   try {
-    await simulation.advance(0, probeSteps, probeSteps, signal);
-    const start = performance.now();
-    await simulation.advance(probeSteps, 2 * probeSteps, probeSteps, signal);
-    return (performance.now() - start) / 1000 * (steps / probeSteps);
+    samples = new Uint32Array(await profile.advance(0, steps, mapBatchSize(width), signal, true));
+  } finally {
+    profile.dispose();
+  }
+
+  const simulation = prepareSimulation(activeEngine, size, size ** 2, 0, dt, null);
+  const mask = new Uint32Array(size ** 2);
+  const frame = mapFrameSize(steps);
+  const block = Math.min(batch * 24, Math.max(batch * 8, Math.floor(steps / 24)));
+  // Give more resolution to the beginning, when the flip rate changes fastest.
+  const boundaries = [0, 1 / 16, 1 / 4, 1 / 2, 1];
+  let total = 0;
+  try {
+    for (let i = 1; i < boundaries.length; i++) {
+      const start = Math.round(boundaries[i - 1] * steps);
+      const end = Math.round(boundaries[i] * steps);
+      seedBenchmarkFlips(mask, size, samples, width, Math.floor((start + end) / 2));
+      const timings: number[] = [];
+      for (let trial = 0; trial < 3; trial++) {
+        signal.throwIfAborted();
+        simulation.setFirstFlips(mask);
+        // Drain the upload and warm the kernel before timing sustained dispatches.
+        await simulation.advance(0, batch, batch, signal, false, waitUntilRunning);
+        const startedAt = performance.now();
+        for (let step = batch; step < block;) {
+          const next = Math.min(step + frame, block);
+          await simulation.advance(step, next, batch, signal, false, waitUntilRunning);
+          step = next;
+        }
+        timings.push((performance.now() - startedAt) / (block - batch));
+      }
+      timings.sort((a, b) => a - b);
+      total += (end - start) * timings[1];
+    }
+    return total / 1000;
   } finally {
     simulation.dispose();
   }
@@ -224,7 +291,7 @@ export async function* generateGpuMap(
   const simulation = prepareSimulation(activeEngine, size, size * size, 0, dt, null);
   const pixels = previewSize(size);
   const batchSize = mapBatchSize(size);
-  const frameSize = Math.max(1, Math.ceil(steps / 40));
+  const frameSize = mapFrameSize(steps);
   try {
     let start = 0;
     do {

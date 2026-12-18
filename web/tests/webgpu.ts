@@ -1,4 +1,4 @@
-import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuRegion, simulateGpuTrajectory } from "../src/webgpu";
+import { estimateGpuMapSeconds, generateGpuMap, gpuGridLimit, previewSize, simulateGpuRegion, simulateGpuTrajectory } from "../src/webgpu";
 import { decodeTileSamples, type TileManifest } from "../src/saved-tiles";
 import { renderRows, type RasterRequest } from "../src/saved-raster";
 import { playbackFrameCount, type State } from "../src/trajectory";
@@ -86,6 +86,30 @@ async function testTimeSteps() {
     check(field.firstFlips[0] === sample && finalAngles.every((angle, axis) =>
       Math.abs(angle - selected.states[steps][axis]) < 1e-5), "Field playback lost the final integration step");
   }
+}
+
+async function testGenerationEstimate() {
+  const size = await gpuGridLimit() >= 1024 ? 1024 : 96;
+  const dt = 0.01;
+  const steps = 3000;
+  const signal = new AbortController().signal;
+  const estimates: number[] = [];
+  for (let trial = 0; trial < 3; trial++) {
+    estimates.push(await estimateGpuMapSeconds(size, dt, steps, signal));
+  }
+
+  const start = performance.now();
+  for await (const frame of generateGpuMap(size, dt, steps, signal, async () => {})) {
+    if (frame.step === steps) break;
+  }
+  const actual = (performance.now() - start) / 1000;
+  const report = `estimates ${estimates.map(seconds => seconds.toFixed(2)).join(", ")} s, actual ${actual.toFixed(2)} s`;
+  // Keep slack for GPU clocks and browser scheduling on fast runs.
+  check(estimates.every(seconds => Math.abs(seconds - actual) <= Math.max(0.2, actual * 0.45)),
+    `The generation estimates are too far from the measured runtime (${report})`);
+  check(Math.max(...estimates) - Math.min(...estimates) <= Math.max(0.15, actual * 0.35),
+    `The same WebGPU settings gave inconsistent estimates (${report})`);
+  return report;
 }
 
 async function testScaling() {
@@ -176,10 +200,11 @@ async function testScaling() {
 
 
 const output = document.querySelector<HTMLElement>("#result")!;
-Promise.all([testMap(), testScaling(), testTimeSteps()]).then(([frames]) => {
+Promise.all([testMap(), testScaling(), testTimeSteps()]).then(async ([frames]) => {
+  const report = await testGenerationEstimate();
   output.dataset.result = "pass";
-  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, tile formats, region selection, zoom and matching trajectories.";
-}, (error: unknown) => {
+  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, tile formats, region selection, zoom and matching trajectories. " + report + ".";
+}).catch((error: unknown) => {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);
 });
