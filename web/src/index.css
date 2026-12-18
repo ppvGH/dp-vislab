@@ -143,7 +143,7 @@ p { margin: 10px 0; }
 .map-info p { margin: 8px 0 0; }
 .map-animation-settings { grid-column: 1; width: min(100%, 12rem); }
 .angle-entry { margin-top: 10px; }
-.animation-instructions {
+.animation-instructions, .animation-demo {
   margin-top: 14px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -153,9 +153,10 @@ p { margin: 10px 0; }
   font-size: 0.85rem;
   line-height: 1.45;
 }
-.animation-instructions h2 { margin: 0 0 7px; color: #e8f4ef; font-size: 0.9rem; }
-.animation-instructions p { margin: 0; }
+:is(.animation-instructions, .animation-demo) h2 { margin: 0 0 7px; color: #e8f4ef; font-size: 0.9rem; }
+:is(.animation-instructions, .animation-demo) p { margin: 0; }
 .animation-instructions kbd { color: var(--primary); }
+.watch-demo { margin-top: 10px; }
 .map-sidebar {
   grid-column: 3;
   justify-self: end;

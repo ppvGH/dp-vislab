@@ -127,6 +127,14 @@ function angleAt(index: number, size: number, precision: Precision): number {
   return Math.fround(-pi + Math.fround((index + 0.5) * spacing));
 }
 
+function regionGeometry(viewSize: number) {
+  const capacity = Math.min(REGION_SIDE, Math.floor(viewSize / 2));
+  const stride = Math.max(1, Math.ceil(capacity / REGION_SAMPLE_SIDE));
+  const sampleSide = Math.floor(capacity / stride) * stride;
+  const padding = Math.min(REGION_PADDING, Math.floor((viewSize - sampleSide) / 2));
+  return { side: sampleSide + 2 * padding, stride, padding };
+}
+
 export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
@@ -234,13 +242,9 @@ export default function App() {
   const pixels = Math.min(sourceSize, window?.size ?? size, detailPixels);
   const nativeResolution = !zooming && viewSize === pixels && sourceSize === size;
   const canInspect = !running && sourceSize === size;
-  const regionCapacity = Math.min(REGION_SIDE, Math.floor(viewSize / 2));
-  const regionStride = Math.max(1, Math.ceil(regionCapacity / REGION_SAMPLE_SIDE));
-  const sampleSide = Math.floor(regionCapacity / regionStride) * regionStride;
-  const padding = Math.min(REGION_PADDING, Math.floor((viewSize - sampleSide) / 2));
-  const regionSide = sampleSide + 2 * padding;
+  const { side: regionSide } = regionGeometry(viewSize);
   const canPlace = page === "multiple" && regionAnchor !== null && nativeResolution
-    && sampleSide > 0 && !comparison && !computing;
+    && regionSide > 0 && !comparison && !computing;
   const horizon = Number((steps * dt).toPrecision(6));
   const pending = Boolean(gpuMap && gpuMap.frame.step < steps);
   const colors = useMemo(() => flipColors(steps), [steps]);
@@ -580,6 +584,17 @@ export default function App() {
     return [map!.theta1_rad[col], map!.theta2_rad[row]];
   }
 
+  function cellAtAngles([theta1, theta2]: [number, number]): Cell {
+    function nearest(angle: number, values: number[]): number {
+      if (saved || gpuMap) {
+        return Math.max(0, Math.min(size - 1, Math.floor((angle + Math.PI) * size / (2 * Math.PI))));
+      }
+      return values.reduce((best, value, index) => Math.abs(value - angle) < Math.abs(values[best] - angle)
+        ? index : best, 0);
+    }
+    return { row: nearest(theta2, map!.theta2_rad), col: nearest(theta1, map!.theta1_rad) };
+  }
+
   function angleExtent(bounds: CellBounds): AngleExtent {
     function range(values: number[], min: number, max: number): DegreeRange {
       if (gpuMap || saved) return [-180 + 360 * min / size, -180 + 360 * (max + 1) / size];
@@ -653,7 +668,14 @@ export default function App() {
     setCell(selection.cell);
   }
 
-  function playRegion(square: MapWindow) {
+  function regionView(point: Cell): MapWindow {
+    const extent = Math.min(size, detailPixels, REGION_VIEW_SIDE);
+    return centeredSquare({ row: 0, col: 0, size }, point, extent);
+  }
+
+  function playRegion(point: Cell, selectionView = view, autoPlay = false) {
+    const { side: squareSide, stride, padding } = regionGeometry(selectionView.size);
+    const square = centeredSquare(selectionView, point, squareSide);
     const center = {
       row: square.row + Math.floor(square.size / 2),
       col: square.col + Math.floor(square.size / 2),
@@ -661,10 +683,10 @@ export default function App() {
     const interior = insetWindow(square, padding);
     const zoomSide = Math.max(square.size, Math.floor(interior.size * 1.35));
     const centeredLimit = Math.min(2 * center.row + 1, 2 * center.col + 1, 2 * (size - center.row), 2 * (size - center.col));
-    const side = Math.min(view.size, zoomSide, centeredLimit);
+    const side = Math.min(selectionView.size, zoomSide, centeredLimit);
     // Keep the viewport and selection centers aligned even at the edge of the grid.
     const viewport = centeredSquare({ row: 0, col: 0, size }, center, side - (side - square.size) % 2);
-    const grid = sampleRegion(windowBounds(interior), interior.size / regionStride);
+    const grid = sampleRegion(windowBounds(interior), interior.size / stride);
     startAnimation(viewport, grid.cells.length, async (signal, playbackSteps, palette) => {
       const [motion, mapSamples] = await Promise.all([
         gpuMap
@@ -675,11 +697,16 @@ export default function App() {
         selectedSamples(grid.cells, signal),
       ]);
       return {
-        kind: "region", grid, motion, viewport,
+        kind: "region", grid, motion, viewport, autoPlay,
         flipColors: grid.cells.map((_, index) => flipColor(palette, mapSamples?.[index] ?? motion.firstFlips[index])),
       };
     });
     setSelectedRegion(square);
+  }
+
+  function watchDemo() {
+    const point = cellAtAngles([101.05 * Math.PI / 180, 115.11 * Math.PI / 180]);
+    playRegion(point, regionView(point), true);
   }
 
   function choosePoint(point: Cell) {
@@ -689,11 +716,10 @@ export default function App() {
     } else if (page === "single") {
       setCandidate({ cell: point });
     } else if (canPlace) {
-      playRegion(centeredSquare(view, point, regionSide));
+      playRegion(point);
     } else if (size > 1) {
-      const extent = Math.min(size, detailPixels, REGION_VIEW_SIDE);
       setRegionAnchor(point);
-      animateView(centeredSquare({ row: 0, col: 0, size }, point, extent));
+      animateView(regionView(point));
     }
   }
 
@@ -703,16 +729,7 @@ export default function App() {
     const angles: [number, number] = [
       Number(data.get("theta1")) * Math.PI / 180, Number(data.get("theta2")) * Math.PI / 180,
     ];
-    function nearest(angle: number, values: number[]): number {
-      if (saved || gpuMap) {
-        return Math.max(0, Math.min(size - 1, Math.floor((angle + Math.PI) * size / (2 * Math.PI))));
-      }
-      return values.reduce((best, value, index) => Math.abs(value - angle) < Math.abs(values[best] - angle)
-        ? index : best, 0);
-    }
-    setCandidate({
-      cell: { row: nearest(angles[1], map!.theta2_rad), col: nearest(angles[0], map!.theta1_rad) }, angles,
-    });
+    setCandidate({ cell: cellAtAngles(angles), angles });
   }
 
   function pixelAt(event: PointerEvent<HTMLCanvasElement>): Cell {
@@ -948,6 +965,12 @@ export default function App() {
                 {!comparison && <p>{animationInstruction}</p>}
               </div>
             </section>
+            {page === "multiple" && <section className="animation-demo" aria-labelledby="animation-demo-title">
+              <h2 id="animation-demo-title">Demo</h2>
+              <p>The map zooms in on a stability island, then shows how double pendulums move from slightly different starting angles.</p>
+              <button type="button" className="watch-demo" onClick={watchDemo}
+                disabled={!canInspect || size < 2 || zooming || computing > 0}>Watch demo</button>
+            </section>}
           </div>}
         <div className="map-content">{renderMap()}</div>
         <aside className="map-sidebar" aria-label="Map legend and tools">

@@ -5,7 +5,7 @@ import type { RegionMotion, State, Trajectory } from "./trajectory";
 
 export type PendulumAnimation =
   | { kind: "single"; angles: [number, number]; trajectory: Trajectory; flipColor: string }
-  | { kind: "region"; grid: RegionGrid; motion: RegionMotion; viewport: MapWindow; flipColors: string[] };
+  | { kind: "region"; grid: RegionGrid; motion: RegionMotion; viewport: MapWindow; flipColors: string[]; autoPlay?: boolean };
 
 const BEFORE_FLIP = "#fff";
 const PENDULUM_OUTLINE = "#0b1119";
@@ -205,6 +205,14 @@ export function PendulumComparison({ animation, digits, mapFrame, instructionsTa
     setRevision((value) => value + 1);
   }
 
+  function finishFade() {
+    setFadeComplete(true);
+    if (animation.kind === "region" && animation.autoPlay && steps > 0) {
+      setAwaitingStart(false);
+      setPlaying(true);
+    }
+  }
+
   const promptAtTop = animation.kind === "region"
     && animation.grid.bounds.minRow + animation.grid.bounds.maxRow + 1
       <= 2 * animation.viewport.row + animation.viewport.size;
@@ -213,7 +221,7 @@ export function PendulumComparison({ animation, digits, mapFrame, instructionsTa
 
   return <>
     {createPortal(<>
-      <div className="animation-dim" aria-hidden="true" onAnimationEnd={() => setFadeComplete(true)} />
+      <div className="animation-dim" aria-hidden="true" onAnimationEnd={finishFade} />
       <canvas ref={canvas} className="animation-overlay" width={900} height={900}
         aria-label={animation.kind === "region" ? "Animated field of " + animation.grid.cells.length + " double pendulums" : "Double pendulum animation"} />
       {!instructionsTarget && waiting && <p className={promptAtTop ? "playback-prompt top" : "playback-prompt"} role="status">
