@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MapWindow, RegionGrid } from "./map-view";
-import type { RegionMotion, State, Trajectory } from "./trajectory";
+import type { RegionMotion, Trajectory } from "./trajectory";
+import { POINT_MASSES, type PendulumModel } from "./pendulum-model";
 
 type Trail = { seconds: number; opacity: number };
 
-export type PendulumAnimation = { autoPlay?: boolean } & (
+export type PendulumAnimation = { autoPlay?: boolean; model?: PendulumModel } & (
   | { kind: "single"; angles: [number, number]; trajectory: Trajectory; flipColor: string; trail?: Trail }
   | { kind: "region"; grid: RegionGrid; motion: RegionMotion; viewport: MapWindow; flipColors: string[] }
 );
@@ -15,16 +16,37 @@ const PENDULUM_OUTLINE = "#0b1119";
 const PENDULUM_RIM = "#eff5fa";
 const DEFAULT_TRAIL: Trail = { seconds: 0.9, opacity: 0.38 };
 
+function endpoints(x: number, y: number, theta1: number, theta2: number, l1: number, l2: number) {
+  const x1 = x + l1 * Math.sin(theta1);
+  const y1 = y + l1 * Math.cos(theta1);
+  return [x1, y1, x1 + l2 * Math.sin(theta2), y1 + l2 * Math.cos(theta2)] as const;
+}
+
+function drawMasses(
+  path: Path2D, model: PendulumModel, x: number, y: number, [x1, y1, x2, y2]: ReturnType<typeof endpoints>,
+  radius: number,
+) {
+  const segments = [[x, y, x1, y1], [x1, y1, x2, y2]];
+  model.forEach(({ m, p }, index) => {
+    if (m === 0) return;
+    const [pivotX, pivotY, tipX, tipY] = segments[index];
+    const massX = pivotX + p * (tipX - pivotX);
+    const massY = pivotY + p * (tipY - pivotY);
+    path.moveTo(massX + radius, massY);
+    path.arc(massX, massY, radius, 0, 2 * Math.PI);
+  });
+}
+
 function drawPendulum(
   ctx: CanvasRenderingContext2D, width: number, trajectory: Trajectory, step: number, color: string, dt: number,
-  trail = DEFAULT_TRAIL,
+  model: PendulumModel, trail = DEFAULT_TRAIL,
 ) {
   const center = width / 2;
-  const length = width * 0.21;
-  function geometry([theta1, theta2]: State) {
-    const x1 = center + length * Math.sin(theta1);
-    const y1 = center + length * Math.cos(theta1);
-    return [x1, y1, x1 + length * Math.sin(theta2), y1 + length * Math.cos(theta2)];
+  const scale = width * 0.42 / (model[0].l + model[1].l);
+  const l1 = scale * model[0].l;
+  const l2 = scale * model[1].l;
+  function geometry([theta1, theta2]: readonly number[]) {
+    return endpoints(center, center, theta1, theta2, l1, l2);
   }
 
   const history = Math.max(1, Math.round(trail.seconds / dt));
@@ -44,7 +66,8 @@ function drawPendulum(
   }
   ctx.globalAlpha = 1;
 
-  const [x1, y1, x2, y2] = geometry(trajectory.states[step]);
+  const tips = geometry(trajectory.states[step]);
+  const [x1, y1, x2, y2] = tips;
   const arms = new Path2D();
   arms.moveTo(center, center);
   arms.lineTo(x1, y1);
@@ -59,28 +82,34 @@ function drawPendulum(
   ctx.lineWidth = width * 0.006;
   ctx.stroke(arms);
 
+  const joint = new Path2D();
+  joint.arc(x1, y1, width * 0.004, 0, 2 * Math.PI);
+  ctx.fillStyle = PENDULUM_RIM;
+  ctx.fill(joint);
+
+  const masses = new Path2D();
+  drawMasses(masses, model, center, center, tips, width * 0.009);
   ctx.fillStyle = color;
-  for (const [x, y] of [[x1, y1], [x2, y2]]) {
-    ctx.beginPath();
-    ctx.arc(x, y, width * 0.009, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.strokeStyle = PENDULUM_OUTLINE;
-    ctx.lineWidth = width * 0.0045;
-    ctx.stroke();
-    ctx.strokeStyle = PENDULUM_RIM;
-    ctx.lineWidth = width * 0.002;
-    ctx.stroke();
-  }
+  ctx.fill(masses);
+  ctx.strokeStyle = PENDULUM_OUTLINE;
+  ctx.lineWidth = width * 0.0045;
+  ctx.stroke(masses);
+  ctx.strokeStyle = PENDULUM_RIM;
+  ctx.lineWidth = width * 0.002;
+  ctx.stroke(masses);
 }
 
 function drawRegion(
   ctx: CanvasRenderingContext2D, width: number,
-  { grid, motion, viewport, flipColors }: Extract<PendulumAnimation, { kind: "region" }>,
+  { grid, motion, viewport, flipColors, model = POINT_MASSES }: Extract<PendulumAnimation, { kind: "region" }>,
   position: number, step: number,
 ) {
   const { cells, bounds, columns } = grid;
   const scale = width / viewport.size;
   const length = 0.24 * (bounds.maxCol - bounds.minCol + 1) * scale / columns;
+  const l1 = 2 * length * (model[0].l / (model[0].l + model[1].l));
+  const l2 = 2 * length * (model[1].l / (model[0].l + model[1].l));
+  const lineWidth = Math.max(1.7, length * 0.26);
   const frame = Math.floor(position / motion.stride);
   const nextFrame = Math.min(frame + 1, Math.ceil(motion.steps / motion.stride));
   const from = frame * motion.stride;
@@ -88,7 +117,7 @@ function drawRegion(
   const weight = to > from ? (position - from) / (to - from) : 0;
   const frameOffset = frame * cells.length * 2;
   const nextOffset = nextFrame * cells.length * 2;
-  const paths = new Map<string, Path2D>();
+  const paths = new Map<string, { rods: Path2D; masses: Path2D }>();
 
   function angle(offset: number) {
     const start = motion.angles[frameOffset + offset];
@@ -103,24 +132,27 @@ function drawRegion(
     const { row, col } = cells[i];
     const x = (col - viewport.col + 0.5) * scale;
     const y = (viewport.row + viewport.size - row - 0.5) * scale;
-    const x1 = x + length * Math.sin(theta1);
-    const y1 = y + length * Math.cos(theta1);
+    const tips = endpoints(x, y, theta1, theta2, l1, l2);
+    const [x1, y1, x2, y2] = tips;
     const flip = motion.firstFlips[i];
     const color = flip > 0 && step >= flip ? flipColors[i] : BEFORE_FLIP;
     let path = paths.get(color);
     if (!path) {
-      path = new Path2D();
+      path = { rods: new Path2D(), masses: new Path2D() };
       paths.set(color, path);
     }
-    path.moveTo(x, y);
-    path.lineTo(x1, y1);
-    path.lineTo(x1 + length * Math.sin(theta2), y1 + length * Math.cos(theta2));
+    path.rods.moveTo(x, y);
+    path.rods.lineTo(x1, y1);
+    path.rods.lineTo(x2, y2);
+    drawMasses(path.masses, model, x, y, tips, lineWidth * 0.75);
   }
 
-  ctx.lineWidth = Math.max(1.7, length * 0.26);
-  for (const [color, path] of paths) {
+  ctx.lineWidth = lineWidth;
+  for (const [color, { rods, masses }] of paths) {
     ctx.strokeStyle = color;
-    ctx.stroke(path);
+    ctx.stroke(rods);
+    ctx.fillStyle = color;
+    ctx.fill(masses);
   }
 }
 
@@ -174,7 +206,7 @@ export function PendulumComparison({ animation, digits, mapFrame, instructionsTa
         } else {
           const flip = animation.trajectory.firstFlipSample;
           const color = flip > 0 && step >= flip ? animation.flipColor : BEFORE_FLIP;
-          drawPendulum(ctx!, width, animation.trajectory, step, color, dt, animation.trail);
+          drawPendulum(ctx!, width, animation.trajectory, step, color, dt, animation.model ?? POINT_MASSES, animation.trail);
         }
       }
       if (playing) {

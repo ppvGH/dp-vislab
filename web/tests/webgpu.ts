@@ -1,7 +1,8 @@
-import { generateGpuMap, gpuGridLimit, previewSize, simulateGpuRegion, simulateGpuTrajectory } from "../src/webgpu";
-import { decodeTileSamples, type TileManifest } from "../src/saved-tiles";
+import { estimateGpuMapSeconds, generateGpuMap, gpuGridLimit, previewSize, simulateGpuRegion, simulateGpuTrajectory } from "../src/webgpu";
+import { decodeTileSamples, readCellSamples, readManifest, type TileManifest } from "../src/saved-tiles";
 import { renderRows, type RasterRequest } from "../src/saved-raster";
-import { playbackFrameCount, type State } from "../src/trajectory";
+import { playbackFrameCount, simulateTrajectory, type State } from "../src/trajectory";
+import { modelName, UNIFORM_RODS, type PendulumModel } from "../src/pendulum-model";
 import { boxPosition, cellBounds, centeredSquare, flipColor, flipColors, insetWindow, mapPixel, panWindow, REGION_PADDING, REGION_SAMPLE_SIDE, REGION_SIDE, REGION_VIEW_SIDE, sampleRegion, windowBounds, zoomWindow } from "../src/map-view";
 
 function check(condition: unknown, message: string): asserts condition {
@@ -85,6 +86,54 @@ async function testTimeSteps() {
     const finalAngles = field.angles.subarray(field.angles.length - 2);
     check(field.firstFlips[0] === sample && finalAngles.every((angle, axis) =>
       Math.abs(angle - selected.states[steps][axis]) < 1e-5), "Field playback lost the final integration step");
+  }
+}
+
+async function testParameterizedModels() {
+  const signal = new AbortController().signal;
+  const custom: PendulumModel = [{ l: 1.5, mu: 0.25, m: 1.2, p: 0.5 }, { l: 0.75, mu: 0.5, m: 0.8, p: 1 }];
+  const size = 96;
+  const dt = 0.01;
+  const steps = 150;
+  const point = { row: 88, col: 94 };
+  const baseline = await simulateGpuTrajectory(size, point.row, point.col, dt, steps, signal);
+  for (const model of [UNIFORM_RODS, custom]) {
+    const seconds = await estimateGpuMapSeconds(size, dt, steps, signal, model);
+    check(Number.isFinite(seconds) && seconds >= 0, "Estimation failed for a non-default model");
+    let sample = 0;
+    for await (const frame of generateGpuMap(size, dt, steps, signal, undefined, model)) {
+      sample = frame.firstFlips[point.row * size + point.col];
+    }
+    const single = await simulateGpuTrajectory(size, point.row, point.col, dt, steps, signal, model);
+    const multiple = await simulateGpuRegion(size, [point], dt, steps, signal, model);
+    const wasm = await simulateTrajectory(single.states[0], dt, steps, signal, "float32", model);
+    check(sample > 0 && single.firstFlipSample === sample && multiple.firstFlips[0] === sample
+      && wasm.firstFlipSample === sample, "A model's map, Single, Multiple and WebAssembly disagree on the flip");
+    const offset = multiple.angles.length - 2;
+    check(single.states[steps].slice(0, 2).every((angle, axis) => Math.abs(angle - multiple.angles[offset + axis]) < 1e-5),
+      "Multiple did not capture the same model as Single");
+    check(single.states[40].every((value, i) => Math.abs(value - wasm.states[40][i]) < 2e-4)
+      && Math.abs(single.states[40][1] - baseline.states[40][1]) > 0.01,
+    "WebGPU and WebAssembly used different coefficients or fell back to the default");
+  }
+}
+
+async function testSavedModel() {
+  const signal = new AbortController().signal;
+  const manifest = await readManifest(signal);
+  check(manifest?.size === 8192 && manifest.model && modelName(manifest.model) === "Point masses",
+    "The 8K map is missing its Point masses model");
+  const cells = [{ row: 14, col: 63 }, { row: 88, col: 94 }, { row: 0, col: 49 }]
+    .map(({ row, col }) => ({ row: Math.floor((row + 0.5) * 8192 / 96), col: Math.floor((col + 0.5) * 8192 / 96) }));
+  const samples = await readCellSamples(manifest, cells, signal);
+  const pi = Math.fround(Math.PI);
+  const spacing = Math.fround(2 * pi / manifest.size);
+  const angle = (index: number) => Math.fround(-pi + Math.fround((index + 0.5) * spacing));
+  for (const [index, { row, col }] of cells.entries()) {
+    const trajectory = await simulateTrajectory([angle(col), angle(row), 0, 0],
+      manifest.dt_s, 1000, signal, "float32", manifest.model);
+    check(samples[index] > 0 && Math.abs(samples[index] - trajectory.firstFlipSample) <= 1,
+      "The 8K tiles and Point masses playback disagree on a sampled flip");
   }
 }
 
@@ -176,9 +225,9 @@ async function testScaling() {
 
 
 const output = document.querySelector<HTMLElement>("#result")!;
-Promise.all([testMap(), testScaling(), testTimeSteps()]).then(([frames]) => {
+Promise.all([testMap(), testScaling(), testTimeSteps(), testParameterizedModels(), testSavedModel()]).then(([frames]) => {
   output.dataset.result = "pass";
-  output.textContent = "PASS: " + frames + " progressive frames, crossing regressions, time-step presets, tile formats, region selection, zoom and matching trajectories.";
+  output.textContent = "PASS: " + frames + " progressive frames, time-step presets, saved 8K samples, uniform rods and custom model across WebGPU and WebAssembly.";
 }, (error: unknown) => {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);

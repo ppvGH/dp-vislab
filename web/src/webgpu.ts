@@ -1,6 +1,7 @@
 import kernel from "./pendulum.wgsl?raw";
 import { playbackFrameCount, playbackStride, type RegionMotion, type State, type Trajectory } from "./trajectory";
 import type { Cell } from "./map-view";
+import { checkedCoefficients, POINT_MASSES, type PendulumModel } from "./pendulum-model";
 
 export const WEBGPU_PRECISION = "float32";
 export type GpuSupport = { gridLimit: number; adapterName: string | null };
@@ -17,7 +18,8 @@ type Engine = { device: GPUDevice; pipeline: GPUComputePipeline; capturePipeline
 const WORKGROUP_SIZE = 64;
 const STATE_BYTES = 16; // vec4f in WGSL.
 const SAMPLE_BYTES = Uint32Array.BYTES_PER_ELEMENT;
-const PARAMETER_BYTES = 48;
+const PARAMETER_BYTES = 64;
+const NONFINITE = 0xffff_ffff;
 const MAX_LIVE_SIZE = 4096;
 let adapterRequest: Promise<GPUAdapter | null> | undefined;
 let engine: Promise<Engine> | undefined;
@@ -91,6 +93,26 @@ async function getEngine(signal: AbortSignal): Promise<Engine> {
   return result;
 }
 
+function simulationParameters(size: number, count: number, dt: number, model: PendulumModel): DataView<ArrayBuffer> {
+  const { a, b, c, g1, g2 } = checkedCoefficients(model, WEBGPU_PRECISION);
+  const words = new DataView(new ArrayBuffer(PARAMETER_BYTES));
+  words.setUint32(0, size, true);
+  words.setUint32(4, count, true);
+  words.setFloat32(20, dt, true);
+  words.setFloat32(44, a, true);
+  words.setFloat32(48, b, true);
+  words.setFloat32(52, c, true);
+  words.setFloat32(56, g1, true);
+  words.setFloat32(60, g2, true);
+  return words;
+}
+
+function flipSamples(data: ArrayBuffer, count: number, offset = 0): Uint32Array<ArrayBuffer> {
+  const samples = new Uint32Array(data, offset, count);
+  if (samples.includes(NONFINITE)) throw new Error("The simulation became unstable. Try a smaller time step.");
+  return samples;
+}
+
 function prepareSimulation(
   { device, pipeline }: Engine,
   size: number,
@@ -98,6 +120,7 @@ function prepareSimulation(
   firstCell: number,
   dt: number,
   captureSteps: number | null,
+  model: PendulumModel,
 ) {
   if (count * STATE_BYTES > bufferLimit(device.limits)) {
     throw new Error("This grid exceeds the storage limit of the WebGPU device.");
@@ -110,12 +133,8 @@ function prepareSimulation(
   const groupsX = Math.min(groups, 1024);
   const groupsY = Math.ceil(groups / groupsX);
   const captureBytes = captureSteps === null ? 0 : (captureSteps + 1) * 16;
-  const params = new ArrayBuffer(PARAMETER_BYTES);
-  const words = new DataView(params);
-  words.setUint32(0, size, true);
-  words.setUint32(4, count, true);
+  const words = simulationParameters(size, count, dt, model);
   words.setUint32(8, firstCell, true);
-  words.setFloat32(20, dt, true);
   words.setUint32(24, Number(captureSteps !== null), true);
   words.setUint32(28, groupsX * WORKGROUP_SIZE, true);
   words.setUint32(32, downsample ? visible : 0, true);
@@ -163,7 +182,7 @@ function prepareSimulation(
         const to = Math.min(end, from + batchSize);
         words.setUint32(12, from, true);
         words.setUint32(16, to, true);
-        device.queue.writeBuffer(uniform, 0, params);
+        device.queue.writeBuffer(uniform, 0, words);
         const commands = device.createCommandEncoder();
         const pass = commands.beginComputePass();
         pass.setPipeline(pipeline);
@@ -202,15 +221,20 @@ function mapBatchSize(size: number): number {
   return Math.max(1, Math.floor(16_000_000 / size ** 2));
 }
 
-export async function estimateGpuMapSeconds(size: number, dt: number, steps: number, signal: AbortSignal): Promise<number> {
+export async function estimateGpuMapSeconds(
+  size: number, dt: number, steps: number, signal: AbortSignal, model: PendulumModel = POINT_MASSES,
+): Promise<number> {
   const activeEngine = await getEngine(signal);
-  const simulation = prepareSimulation(activeEngine, size, size ** 2, 0, dt, null);
+  const simulation = prepareSimulation(activeEngine, size, size ** 2, 0, dt, null, model);
   const probeSteps = Math.min(12, mapBatchSize(size), Math.max(1, Math.ceil(steps / 40)));
   try {
-    await simulation.advance(0, probeSteps, probeSteps, signal);
+    const count = previewSize(size) ** 2;
+    flipSamples(await simulation.advance(0, probeSteps, probeSteps, signal), count);
     const start = performance.now();
-    await simulation.advance(probeSteps, 2 * probeSteps, probeSteps, signal);
-    return (performance.now() - start) / 1000 * (steps / probeSteps);
+    const data = await simulation.advance(probeSteps, 2 * probeSteps, probeSteps, signal);
+    const seconds = (performance.now() - start) / 1000 * (steps / probeSteps);
+    flipSamples(data, count);
+    return seconds;
   } finally {
     simulation.dispose();
   }
@@ -218,10 +242,11 @@ export async function estimateGpuMapSeconds(size: number, dt: number, steps: num
 
 export async function* generateGpuMap(
   size: number, dt: number, steps: number, signal: AbortSignal, waitUntilRunning?: () => Promise<void>,
+  model: PendulumModel = POINT_MASSES,
 ): AsyncGenerator<GpuMapFrame> {
   const activeEngine = await getEngine(signal);
   const name = adapterName(activeEngine.device.adapterInfo ?? (await requestAdapter())?.info);
-  const simulation = prepareSimulation(activeEngine, size, size * size, 0, dt, null);
+  const simulation = prepareSimulation(activeEngine, size, size * size, 0, dt, null, model);
   const pixels = previewSize(size);
   const batchSize = mapBatchSize(size);
   const frameSize = Math.max(1, Math.ceil(steps / 40));
@@ -231,10 +256,10 @@ export async function* generateGpuMap(
       const interval = start === 0 ? Math.min(batchSize, frameSize) : frameSize;
       const step = Math.min(start + interval, steps);
       const data = await simulation.advance(start, step, batchSize, signal, step === steps, waitUntilRunning);
-      const firstFlips = new Uint32Array(data, 0, pixels ** 2);
+      const firstFlips = flipSamples(data, pixels ** 2);
       const fullFirstFlips = step !== steps ? undefined : pixels === size
         ? firstFlips
-        : new Uint32Array(data, firstFlips.byteLength, size ** 2);
+        : flipSamples(data, size ** 2, firstFlips.byteLength);
       yield { step, firstFlips, fullFirstFlips, adapterName: name };
       start = step;
     } while (start < steps);
@@ -245,11 +270,12 @@ export async function* generateGpuMap(
 
 export async function simulateGpuTrajectory(
   size: number, row: number, col: number, dt: number, steps: number, signal: AbortSignal,
+  model: PendulumModel = POINT_MASSES,
 ): Promise<Trajectory> {
-  const simulation = prepareSimulation(await getEngine(signal), size, 1, row * size + col, dt, steps);
+  const simulation = prepareSimulation(await getEngine(signal), size, 1, row * size + col, dt, steps, model);
   try {
     const bytes = await simulation.advance(0, steps, Math.max(1, steps), signal);
-    const firstFlipSample = new Uint32Array(bytes, 0, 1)[0];
+    const firstFlipSample = flipSamples(bytes, 1)[0];
     const samples = new Float32Array(bytes, Uint32Array.BYTES_PER_ELEMENT);
     const times = Array.from({ length: steps + 1 }, (_, step) => step * dt);
     const states = times.map((_, step): State => {
@@ -264,6 +290,7 @@ export async function simulateGpuTrajectory(
 
 export async function simulateGpuRegion(
   gridSize: number, cells: Cell[], dt: number, steps: number, signal: AbortSignal,
+  model: PendulumModel = POINT_MASSES,
 ): Promise<RegionMotion> {
   const { device, capturePipeline } = await getEngine(signal);
   const count = cells.length;
@@ -276,10 +303,7 @@ export async function simulateGpuRegion(
     throw new Error("This region exceeds the WebGPU device’s playback buffer limit.");
   }
 
-  const params = new DataView(new ArrayBuffer(PARAMETER_BYTES));
-  params.setUint32(0, gridSize, true);
-  params.setUint32(4, count, true);
-  params.setFloat32(20, dt, true);
+  const params = simulationParameters(gridSize, count, dt, model);
   params.setUint32(36, stride, true);
   params.setUint32(40, steps, true);
 
@@ -326,7 +350,7 @@ export async function simulateGpuRegion(
     const captured = readback.getMappedRange().slice(0);
     return {
       angles: new Float32Array(captured, flipBytes),
-      firstFlips: new Uint32Array(captured, 0, count),
+      firstFlips: flipSamples(captured, count),
       dt, steps, stride,
     };
   } finally {

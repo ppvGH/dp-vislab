@@ -141,6 +141,8 @@ p { margin: 10px 0; }
   font-variant-numeric: tabular-nums;
 }
 .map-info p { margin: 8px 0 0; }
+#map-panel-info { max-height: 72dvh; overflow-y: auto; }
+.map-model-rod h3 { margin: 8px 0 4px; font-size: 0.85rem; }
 .map-animation-settings { grid-column: 1; width: min(100%, 12rem); }
 .angle-entry { margin-top: 10px; }
 .animation-instructions, .animation-demo {
@@ -382,6 +384,24 @@ canvas { display: block; width: 100%; height: auto; background: #fff; }
 .confirm-pendulum::backdrop, .generate-dialog::backdrop { background: rgb(9 15 26 / 60%); }
 .generate-dialog { box-sizing: border-box; width: min(27rem, calc(100vw - 24px)); }
 .generate-dialog h2 { margin: 0; font-size: 1.25rem; }
+.generate-model { margin-top: 16px; }
+.generate-model h3 { margin: 0 0 6px; font-size: 0.9rem; }
+.model-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+.model-rods:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+.model-rods fieldset { display: grid; min-width: 0; row-gap: 7px; margin: 0; border: 1px solid var(--line); border-radius: 6px; }
+.model-rods legend, .model-rods label { font-size: 0.82rem; }
+.model-rods label { display: grid; gap: 3px; }
+.model-rods input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #101a21;
+  color: inherit;
+  font: inherit;
+}
+.model-rods input:invalid { border-color: #e99b94; }
 .generate-adapter {
   display: flex;
   justify-content: space-between;

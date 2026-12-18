@@ -97,7 +97,7 @@ struct FlipMapCell {
         return {MapState<Real>{{theta1, theta2, Real{0}, Real{0}}}};
     }
 
-    DP_VISLAB_TURN_HD void advance(int from, int to, Real dt)
+    DP_VISLAB_TURN_HD void advance(int from, int to, Real dt, const Coefficients<Real>& model = {})
     {
         if (sample != no_turn)
             return;
@@ -108,7 +108,7 @@ struct FlipMapCell {
         using std::isfinite;
 #endif
         for (int step = from; step < to; ++step) {
-            state = internal::rk4_step(state, dt);
+            state = internal::rk4_step(state, dt, model);
             if (!isfinite(state[0]) || !isfinite(state[1])
                 || !isfinite(state[2]) || !isfinite(state[3])) {
                 sample = nonfinite_trajectory;

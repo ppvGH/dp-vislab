@@ -1,5 +1,6 @@
 const PI: f32 = 3.141592653589793;
 const TWO_PI: f32 = 2.0 * PI;
+const NONFINITE: u32 = 0xffffffffu;
 
 struct Parameters {
     width: u32,
@@ -13,6 +14,11 @@ struct Parameters {
     view_width: u32,
     capture_stride: u32,
     capture_end: u32,
+    a: f32,
+    b: f32,
+    c: f32,
+    g1: f32,
+    g2: f32,
 }
 
 @group(0) @binding(0) var<uniform> settings: Parameters;
@@ -24,14 +30,15 @@ struct Parameters {
 @group(0) @binding(6) var<storage, read_write> captured_angles: array<vec2f>;
 
 fn derivative(state: vec4f) -> vec4f {
-    let g = 9.81;
     let delta = state.x - state.y;
     let cos_delta = cos(delta);
     let sin_delta = sin(delta);
-    let rhs1 = -2.0 * g * sin(state.x) - state.w * state.w * sin_delta;
-    let rhs2 = -g * sin(state.y) + state.z * state.z * sin_delta;
-    let alpha1 = (rhs1 - cos_delta * rhs2) / (2.0 - cos_delta * cos_delta);
-    let alpha2 = rhs2 - cos_delta * alpha1;
+    let coupling = settings.c * cos_delta;
+    let rhs1 = -settings.g1 * sin(state.x) - settings.c * (state.w * state.w) * sin_delta;
+    let rhs2 = -settings.g2 * sin(state.y) + settings.c * (state.z * state.z) * sin_delta;
+    let alpha1 = (settings.b * rhs1 - coupling * rhs2)
+        / (settings.a * settings.b - coupling * coupling);
+    let alpha2 = (rhs2 - coupling * alpha1) / settings.b;
     return vec4f(state.z, state.w, alpha1, alpha2);
 }
 
@@ -41,6 +48,12 @@ fn rk4(state: vec4f, dt: f32) -> vec4f {
     let c = derivative(state + (dt / 2.0) * b);
     let d = derivative(state + dt * c);
     return state + (dt / 6.0) * (a + 2.0 * b + 2.0 * c + d);
+}
+
+fn nonfinite(state: vec4f) -> bool {
+    // Both infinity and NaN have an all-ones exponent.
+    let mask = vec4u(0x7f800000u);
+    return any((bitcast<vec4u>(state) & mask) == mask);
 }
 
 fn initial_state(index: u32) -> vec4f {
@@ -72,8 +85,9 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
     }
 
     let capture = settings.capture != 0u;
-    var flipped = first_flips[index] != 0u;
-    if flipped && !capture {
+    let previous = first_flips[index];
+    var flipped = previous != 0u;
+    if previous == NONFINITE || (flipped && !capture) {
         return;
     }
 
@@ -89,6 +103,10 @@ fn advance(@builtin(global_invocation_id) id: vec3u) {
 
     for (var step = settings.start_step; step < settings.end_step; step++) {
         state = rk4(state, settings.dt);
+        if nonfinite(state) {
+            store_flip(index, NONFINITE);
+            return;
+        }
         if capture {
             trajectory[step + 1u] = state;
         }
@@ -118,9 +136,16 @@ fn capture_many(@builtin(global_invocation_id) id: vec3u) {
         state = pendulums[index];
     }
     var flip = first_flips[index];
+    if flip == NONFINITE {
+        return;
+    }
     let stride = settings.capture_stride;
     for (var step = settings.start_step + 1u; step <= settings.end_step; step++) {
         state = rk4(state, settings.dt);
+        if nonfinite(state) {
+            first_flips[index] = NONFINITE;
+            return;
+        }
         if flip == 0u && any(abs(state.xy) > vec2f(PI)) {
             flip = step;
         }

@@ -172,6 +172,14 @@ available horizon. Both sliders run from 10 to 70 seconds. The time-step menu
 offers 0.01 s (faster, default) and 0.001 s (more accurate) for the next live
 run. **Info → Current map** shows the stored simulation time, step, and precision.
 
+In **Generate → Model**, choose **Point masses** or **Uniform rods**. Use
+**Customize** to set each rod's length, uniform mass, point mass, and
+position from its own pivot (0% at the pivot, 100% at the tip).
+**Info → Model** shows the active map's parameters. Both animation pages
+use those parameters, including Single with manually entered angles.
+The saved 8K map uses **Point masses**. **Use last generated map** restores
+the grid and its model together for the current session.
+
 The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, and
 4,096 cells per side for live generation. Live availability depends on the
 graphics adapter's buffer limits. The preview of a grid above 512 cells per

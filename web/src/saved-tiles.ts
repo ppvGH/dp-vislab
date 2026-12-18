@@ -1,5 +1,6 @@
 import type { Precision } from "./trajectory";
 import type { Cell } from "./map-view";
+import { checkedCoefficients, type PendulumModel } from "./pendulum-model";
 
 export const FLIP_CRITERION = "upright-crossing";
 const tileRoot = import.meta.env.BASE_URL + "flip-tiles-upright/";
@@ -10,6 +11,7 @@ export type TileManifest = {
   tile_size: number;
   dt_s: number;
   steps: number;
+  model?: PendulumModel;
 } & (
   | { version: 2 }
   | { version: 3; precision: Precision; sample_bytes: 2 | 4 }
@@ -36,6 +38,10 @@ export async function readManifest(signal: AbortSignal): Promise<TileManifest | 
     || (sampleBytes(manifest) !== 2 && sampleBytes(manifest) !== 4)
     || (sampleBytes(manifest) === 2 && manifest.steps > 65535)) {
     throw new Error("The saved map manifest is invalid.");
+  }
+  if (manifest.model !== undefined) {
+    if (!Array.isArray(manifest.model) || manifest.model.length !== 2) throw new Error("Invalid saved map model.");
+    checkedCoefficients(manifest.model, manifest.version === 3 ? manifest.precision : "float64");
   }
   return manifest;
 }

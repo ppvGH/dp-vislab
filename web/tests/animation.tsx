@@ -1,9 +1,12 @@
 import { createRoot } from "react-dom/client";
+import { flushSync } from "react-dom";
 import App from "../src/App";
 import { PendulumComparison } from "../src/PendulumComparison";
 import { sampleRegion } from "../src/map-view";
 import { simulateWasmRegion } from "../src/pendulum-region";
 import { simulateTrajectory, type RegionMotion, type RegionRequest, type State } from "../src/trajectory";
+import { POINT_MASSES, type PendulumModel } from "../src/pendulum-model";
+import { gpuGridLimit } from "../src/webgpu";
 import "../src/index.css";
 
 function check(condition: unknown, message: string): asserts condition {
@@ -167,6 +170,115 @@ async function checkDemos() {
   }
 }
 
+async function checkMapModels() {
+  if (await gpuGridLimit() < 96) return false;
+  const fixture = document.querySelector<HTMLDivElement>("#player");
+  check(fixture, "The model fixture is missing");
+  const host = fixture;
+  const originalUrl = location.href;
+  history.replaceState(history.state, "", "#map");
+  const root = createRoot(host);
+  root.render(<App />);
+
+  const button = (text: string) => Array.from(host.querySelectorAll("button"))
+    .find(element => !element.closest("[hidden]") && element.textContent === text);
+  function click(text: string) {
+    const element = button(text);
+    check(element && !element.disabled, text + " is unavailable");
+    flushSync(() => element.click());
+  }
+  function change(selector: string, value: string) {
+    const input = host.querySelector<HTMLInputElement | HTMLSelectElement>(selector);
+    check(input, "Missing control " + selector);
+    const setValue = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")?.set;
+    check(setValue, "Control has no value setter");
+    setValue.call(input, value);
+    flushSync(() => input.dispatchEvent(new Event(input instanceof HTMLSelectElement ? "change" : "input", { bubbles: true })));
+  }
+  async function checkInfo(source: string, model: string) {
+    click("Info");
+    const info = host.querySelector("#map-panel-info .map-info");
+    await until(() => info?.textContent?.includes(source) && info.textContent.includes(model),
+      "Info did not show the active map and model");
+    click("Info");
+  }
+  async function checkSingle(expected: number) {
+    location.hash = "single";
+    await until(() => button("Use angles")?.disabled === false, "Single did not accept manual angles");
+    change('input[name="theta1"]', "174");
+    change('input[name="theta2"]', "150");
+    click("Use angles");
+    await until(() => button("Play animation"), "The manual angle confirmation did not open");
+    click("Play animation");
+    await until(() => host.querySelector(".single-flip-time dd")?.textContent === "= " + expected.toFixed(2) + " s",
+      "Single with manual angles did not use the active map's model", 15000);
+    location.hash = "map";
+    await until(() => button("Select map"), "The map menu did not return");
+  }
+
+  try {
+    await until(() => button("Select map"), "The model test could not open the map");
+    click("Select map");
+    await until(() => button("Use saved map (8K, Δt 0.01 s)")?.disabled === false, "The 8K map did not load");
+    click("Use saved map (8K, Δt 0.01 s)");
+    await checkInfo("8192 × 8192", "Point masses");
+
+    click("Select map");
+    await until(() => button("Generate"), "Generate is unavailable");
+    click("Generate");
+    await until(() => host.querySelector("#model-preset"), "The model controls did not open");
+    change("#generate-grid", "96");
+    change(".generate-dialog input[type=range]", "10");
+    change("#model-preset", "Uniform rods");
+    click("Customize");
+    const field = (rod: number, label: string) => `input[aria-label="Rod ${rod} ${label}"]`;
+    const update = (rod: number, label: string, value: string) => change(field(rod, label), value);
+    const mass = host.querySelector<HTMLInputElement>(field(2, "Rod mass (kg)"));
+    check(mass?.value === "1", "Uniform rods did not set the rod mass");
+    update(2, "Rod mass (kg)", "0");
+    await until(() => host.querySelector(".generate-model [role=alert]")?.textContent?.includes("degenerate")
+      && button("Estimate time")?.disabled, "A degenerate inertia matrix was accepted");
+    update(2, "Rod mass (kg)", "1");
+    update(1, "Length (m)", "1.5");
+    update(1, "Point mass (kg)", "1.2");
+    update(1, "Position from pivot (%)", "50");
+    update(2, "Length (m)", "0.75");
+    await until(() => button("Estimate time")?.disabled === false, "A valid custom model could not be estimated");
+    click("Estimate time");
+    await until(() => button("Start generation")?.disabled === false, "Custom estimate did not finish");
+    click("Start generation");
+    await until(() => !host.querySelector(".generate-dialog"), "The custom map did not finish", 15000);
+    await checkInfo("96 × 96", "Custom");
+    check(host.querySelector(".map-model-rod")?.textContent?.includes("50%"), "Info lost the point mass position");
+
+    // Both models flip from these manual angles, at different times.
+    const custom: PendulumModel = [{ l: 1.5, mu: 1, m: 1.2, p: 0.5 }, { l: 0.75, mu: 1, m: 0, p: 1 }];
+    const initial: State = [174 * Math.PI / 180, 150 * Math.PI / 180, 0, 0];
+    const signal = new AbortController().signal;
+    const [customTrack, savedTrack] = await Promise.all([custom, POINT_MASSES].map(model =>
+      simulateTrajectory(initial, 0.01, 1000, signal, "float32", model)));
+    check(customTrack.firstFlipSample > 0 && savedTrack.firstFlipSample > 0
+      && customTrack.firstFlipSample !== savedTrack.firstFlipSample, "Manual angle fixture must distinguish the models");
+    await checkSingle(customTrack.firstFlipSample / 100);
+
+    click("Select map");
+    await until(() => button("Use saved map (8K, Δt 0.01 s)"), "The saved map option did not return");
+    click("Use saved map (8K, Δt 0.01 s)");
+    await checkInfo("8192 × 8192", "Point masses");
+    await checkSingle(savedTrack.firstFlipSample / 100);
+
+    click("Select map");
+    await until(() => button("Use last generated map")?.disabled === false, "The generated map was forgotten");
+    click("Use last generated map");
+    await checkInfo("96 × 96", "Custom");
+    await checkSingle(customTrack.firstFlipSample / 100);
+    return true;
+  } finally {
+    root.unmount();
+    history.replaceState(history.state, "", originalUrl);
+  }
+}
+
 const output = document.querySelector<HTMLElement>("#result");
 check(output, "Test result element is missing");
 try {
@@ -174,8 +286,11 @@ try {
   await checkWorker("float32");
   await checkPlayer(await checkWorker("float64"));
   await checkDemos();
+  const mapModels = await checkMapModels();
   output.dataset.result = "pass";
-  output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, manual playback, and demo autoplay after the fade in both modes.";
+  output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, manual playback, demo autoplay."
+    + (mapModels ? " Saved and generated map switching, custom validation, and manual angles with the active model."
+      : " Map switching test requires WebGPU.");
 } catch (error) {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <string_view>
+#include <utility>
 
 template <typename Real>
 bool equilibrium_stays_at_rest()
@@ -56,8 +57,68 @@ bool map_stops_at_first_flip()
     return matches_flip();
 }
 
+bool parameterized_models()
+{
+    using pendulum::Coefficients;
+    using pendulum::Rod;
+    using pendulum::State;
+    using pendulum::model_coefficients;
+    const auto close = [](double a, double b) { return std::abs(a - b) < 1e-12; };
+    const State<double> initial{1.1, -0.5, 0.8, -1.6};
+    const auto points = model_coefficients(Rod<double>{}, Rod<double>{});
+    if (pendulum::simulate(initial, 0.01, 1000) != pendulum::simulate(initial, 0.01, 1000, points))
+        return false;
+
+    const Rod<double> uniform{1, 1, 0, 1};
+    const auto rods = model_coefficients(uniform, uniform);
+    if (!close(rods.a, 4.0 / 3) || !close(rods.b, 1.0 / 3) || !close(rods.c, 0.5)
+        || !close(rods.g1, 14.715) || !close(rods.g2, 4.905))
+        return false;
+
+    const auto custom = model_coefficients(Rod<double>{1.5, 0.25, 1.2, 0.5}, Rod<double>{0.75, 0.5, 0.8, 1});
+    if (!close(custom.a, 3.7875) || !close(custom.b, 0.54375) || !close(custom.c, 1.18125)
+        || !close(custom.g1, 9.81 * 3.0375) || !close(custom.g2, 9.81 * 0.7875))
+        return false;
+
+    const auto energy = [](const State<double>& state, const Coefficients<double>& model) {
+        const auto [t1, t2, w1, w2] = state;
+        return (model.a * w1 * w1 + model.b * w2 * w2) / 2
+            + model.c * w1 * w2 * std::cos(t1 - t2) - model.g1 * std::cos(t1) - model.g2 * std::cos(t2);
+    };
+    for (const auto& model : {rods, custom}) {
+        const auto trajectory = pendulum::simulate(initial, 0.001, 1000, model);
+        const auto original_energy = energy(initial, model);
+        if (!std::all_of(trajectory.begin(), trajectory.end(), [&](const auto& state) {
+            return std::abs(energy(state, model) - original_energy) < 1e-7;
+        }))
+            return false;
+        if (trajectory.back() == pendulum::simulate(initial, 0.001, 1000, points).back())
+            return false;
+    }
+
+    // When the second rod contributes no inertia around its pivot, B is zero.
+    // Even with B > 0, a single moving point mass leaves aligned rods singular.
+    for (const auto& [first, second] : {
+        std::pair{Rod<double>{}, Rod<double>{1, 0, 1, 0}},
+        std::pair{Rod<double>{1.5, 0, 2, 0}, Rod<double>{0.75, 0, 1, 0.5}},
+    }) {
+        try {
+            model_coefficients(first, second);
+            return false;
+        } catch (const std::invalid_argument&) {
+        }
+    }
+    return true;
+}
+
 int main(int argc, char* argv[])
 {
+    if (argc > 1 && std::string_view(argv[1]) == "models") {
+        if (parameterized_models())
+            return EXIT_SUCCESS;
+        std::cerr << "Parameterized model coefficients, energy, or inertia validation failed\n";
+        return EXIT_FAILURE;
+    }
     if (argc > 1 && std::string_view(argv[1]) == "first-flip") {
         if (upright_crossing_cases() && map_stops_at_first_flip())
             return EXIT_SUCCESS;

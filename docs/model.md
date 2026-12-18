@@ -2,9 +2,20 @@
 
 
 
-The double pendulum consists of two rigid, massless rods. 
-Each rod is 1 m long and has a 1 kg point mass at its end. 
-The motion is planar and frictionless, with a gravitational acceleration of 9.81 m/s².
+The default **Point masses** model uses two massless 1 m rods and a 1 kg
+point mass at each tip. **Uniform rods** uses two 1 m rods with uniform mass
+of 1 kg each. The motion is planar and frictionless with gravitational
+acceleration of 9.81 m/s².
+
+Each rigid rod has length `l`, uniform mass `mu`, an additional point mass
+`m`, and a fraction `p` measured from its own pivot to the point mass.
+The joint between the rods is at the tip of the first rod. With `r = p*l`,
+the total mass is `M = mu + m`, first moment is `S = mu*l/2 + m*r`,
+and inertia about the pivot is `J = mu*l*l/3 + m*r*r`.
+C++ callers can use `model_coefficients(first, second)` to validate two rods
+and pass the coefficients to `simulate`. RK4 solves the two coupled angular
+accelerations with the same model at each stage. The inertia matrix must
+be invertible for all angles, including when the rods are aligned.
 
 
 
