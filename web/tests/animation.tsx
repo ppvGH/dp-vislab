@@ -1,4 +1,5 @@
 import { createRoot } from "react-dom/client";
+import App from "../src/App";
 import { PendulumComparison } from "../src/PendulumComparison";
 import { sampleRegion } from "../src/map-view";
 import { simulateWasmRegion } from "../src/pendulum-region";
@@ -49,8 +50,8 @@ async function checkCancellation() {
   check(failure === controller.signal.reason, "Cancelling a worker should reject the pending playback request");
 }
 
-async function until(condition: () => unknown, message: string) {
-  const deadline = performance.now() + 5000;
+async function until(condition: () => unknown, message: string, timeout = 5000) {
+  const deadline = performance.now() + timeout;
   while (!condition()) {
     check(performance.now() < deadline, message);
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
@@ -121,14 +122,60 @@ async function checkPlayer(motion: RegionMotion) {
   }
 }
 
+async function checkDemos() {
+  const host = document.querySelector<HTMLDivElement>("#player");
+  check(host, "The demo fixture is missing");
+  const originalUrl = location.href;
+  history.replaceState(history.state, "", "#single");
+  const root = createRoot(host);
+  root.render(<App />);
+
+  const demoButton = () => host.querySelector<HTMLButtonElement>(".animation-demo button");
+  const playbackButton = (text: string) => Array.from(host.querySelectorAll<HTMLButtonElement>(".playback-controls button"))
+    .find((button) => button.textContent === text);
+
+  try {
+    for (const [page, title] of [["single", "Single pendulum animation"], ["multiple", "Multiple pendulums animation"]]) {
+      if (location.hash !== `#${page}`) location.replace(`#${page}`);
+      await until(() => host.querySelector("h1")?.textContent === title && demoButton()?.disabled === false,
+        `${title} did not offer Watch demo`);
+      const watch = demoButton();
+      check(watch?.textContent === "Watch demo", `${title} has no Watch demo button`);
+      watch.click();
+
+      const fadeAnimation = () => host.querySelector(".animation-dim")?.getAnimations()[0];
+      await until(fadeAnimation, `${title} demo did not reach the fade`, 15000);
+      const fade = fadeAnimation();
+      const slider = host.querySelector<HTMLInputElement>(".playback-position input");
+      const duration = fade?.effect?.getComputedTiming().activeDuration;
+      check(fade && slider && typeof duration === "number" && duration > 0 && Number.isFinite(duration),
+        `${title} demo has no timed fade or playback slider`);
+
+      fade.pause();
+      fade.currentTime = duration / 2;
+      await fade.ready;
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      check(slider.valueAsNumber === 0 && playbackButton("Play")?.disabled, `${title} demo started during the fade`);
+
+      fade.play();
+      await until(() => slider.valueAsNumber > 0, `${title} demo did not start automatically after the fade`);
+      check(fade.playState === "finished" && playbackButton("Pause"), `${title} demo started before the fade finished`);
+    }
+  } finally {
+    root.unmount();
+    history.replaceState(history.state, "", originalUrl);
+  }
+}
+
 const output = document.querySelector<HTMLElement>("#result");
 check(output, "Test result element is missing");
 try {
   await checkCancellation();
   await checkWorker("float32");
   await checkPlayer(await checkWorker("float64"));
+  await checkDemos();
   output.dataset.result = "pass";
-  output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, fade, Enter and playback controls.";
+  output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, manual playback, and demo autoplay after the fade in both modes.";
 } catch (error) {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);
