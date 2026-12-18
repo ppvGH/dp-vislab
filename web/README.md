@@ -5,15 +5,20 @@ C++ simulator compiled to WebAssembly. Playback for a WebGPU map uses the
 same GPU kernel as its first-flip calculation.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
 
-Open **Settings**, choose a grid size and time step, then select
-**Generate with WebGPU** to compute a new map in the browser.
+Open **Select map → Generate**, choose the grid size, time step, and simulated
+duration, then select **Estimate time**. The browser runs a short WebGPU
+benchmark using the selected settings. Review the estimate and select
+**Start generation** when ready. The window shows progress and the estimated
+time remaining, with **Pause**, **Resume**, and **Stop** controls. It closes
+when the run completes. **Select map → Use last generated map** restores
+the latest completed run during the current page session.
 
 The whole grid advances on the same simulated clock. Cells
 are white while they are waiting for a flip. Each cell takes its time color
 when either arm crosses the upward vertical. Cells still waiting at
 the end turn gray. Map generation stops integrating each cell at its first
 flip. Open one of the animation pages to replay trajectories through the
-full simulated interval. Open **Settings** and select **Saved map** to switch back. **Stop generation**
+full simulated interval. Select **Select map → Use saved map** to switch back. **Stop**
 keeps the recorded flips visible and marks
 the remaining cells as pending. Start a new run to discard that map.
 
@@ -65,7 +70,8 @@ arrow keys. On saved maps, panning reuses the loaded native grid.
 
 ## Choose a GPU on Windows
 
-The live demo shows the WebGPU adapter as reported by the browser. The
+**Generate → GPU detected** shows the WebGPU adapter reported by the browser.
+Select **?** for the Windows setup guide. The
 browser may show a vendor and architecture in place of the GPU model. The
 demo requests high performance and the browser chooses the adapter.
 
@@ -147,8 +153,8 @@ Both test pages report `PASS` or `FAIL`.
 The duration starts at 70 seconds. The 10–70 second slider is available on
 all three pages. It sets the integration horizon for new WebGPU maps and
 filters flip times in the current map up to its available horizon. Generate
-a new WebGPU map to extend that horizon. The time-step menu offers 0.1 s
-(fast), 0.01 s (default), and 0.001 s (fine) for the next live run. The map
+a new WebGPU map to extend that horizon. The time-step menu offers 0.01 s
+(faster, default) and 0.001 s (more accurate) for the next live run. The map
 label shows the step and precision of the data on screen.
 
 The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, and

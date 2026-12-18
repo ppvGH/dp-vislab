@@ -146,6 +146,7 @@ function prepareSimulation(
 
   async function advance(
     start: number, end: number, batchSize: number, signal: AbortSignal, complete = false,
+    waitUntilRunning?: () => Promise<void>,
   ): Promise<ArrayBuffer> {
     signal.throwIfAborted();
     const fullReadback = complete && downsample
@@ -157,6 +158,8 @@ function prepareSimulation(
       // Keep each dispatch bounded, but read back only at the end of a visual frame.
       let from = start;
       do {
+        if (waitUntilRunning) await waitUntilRunning();
+        signal.throwIfAborted();
         const to = Math.min(end, from + batchSize);
         words.setUint32(12, from, true);
         words.setUint32(16, to, true);
@@ -174,6 +177,7 @@ function prepareSimulation(
         }
         device.queue.submit([commands.finish()]);
         from = to;
+        if (waitUntilRunning && from < end) await device.queue.onSubmittedWorkDone();
       } while (from < end);
 
       await target.mapAsync(GPUMapMode.READ);
@@ -194,21 +198,39 @@ function prepareSimulation(
   };
 }
 
+function mapBatchSize(size: number): number {
+  return Math.max(1, Math.floor(16_000_000 / size ** 2));
+}
+
+export async function estimateGpuMapSeconds(size: number, dt: number, steps: number, signal: AbortSignal): Promise<number> {
+  const activeEngine = await getEngine(signal);
+  const simulation = prepareSimulation(activeEngine, size, size ** 2, 0, dt, null);
+  const probeSteps = Math.min(12, mapBatchSize(size), Math.max(1, Math.ceil(steps / 40)));
+  try {
+    await simulation.advance(0, probeSteps, probeSteps, signal);
+    const start = performance.now();
+    await simulation.advance(probeSteps, 2 * probeSteps, probeSteps, signal);
+    return (performance.now() - start) / 1000 * (steps / probeSteps);
+  } finally {
+    simulation.dispose();
+  }
+}
+
 export async function* generateGpuMap(
-  size: number, dt: number, steps: number, signal: AbortSignal,
+  size: number, dt: number, steps: number, signal: AbortSignal, waitUntilRunning?: () => Promise<void>,
 ): AsyncGenerator<GpuMapFrame> {
   const activeEngine = await getEngine(signal);
   const name = adapterName(activeEngine.device.adapterInfo ?? (await requestAdapter())?.info);
   const simulation = prepareSimulation(activeEngine, size, size * size, 0, dt, null);
   const pixels = previewSize(size);
-  const batchSize = Math.max(1, Math.floor(16_000_000 / size ** 2));
+  const batchSize = mapBatchSize(size);
   const frameSize = Math.max(1, Math.ceil(steps / 40));
   try {
     let start = 0;
     do {
       const interval = start === 0 ? Math.min(batchSize, frameSize) : frameSize;
       const step = Math.min(start + interval, steps);
-      const data = await simulation.advance(start, step, batchSize, signal, step === steps);
+      const data = await simulation.advance(start, step, batchSize, signal, step === steps, waitUntilRunning);
       const firstFlips = new Uint32Array(data, 0, pixels ** 2);
       const fullFirstFlips = step !== steps ? undefined : pixels === size
         ? firstFlips

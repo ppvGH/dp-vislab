@@ -8,11 +8,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { simulateTrajectory, type Precision, type State } from "./trajectory";
 import { AngleAxes, type AngleExtent, type DegreeRange } from "./AngleAxes";
 import { ConfirmPendulum } from "./ConfirmPendulum";
+import { GenerateMapDialog, type GenerationConfig, type GenerationEstimate, type GenerationStatus } from "./GenerateMapDialog";
 import { MapMenus } from "./MapMenus";
 import { PendulumComparison, type PendulumAnimation } from "./PendulumComparison";
 import { simulateWasmRegion } from "./pendulum-region";
 import {
-  generateGpuMap, gpuSupport, previewSize, simulateGpuRegion, simulateGpuTrajectory, WEBGPU_PRECISION,
+  estimateGpuMapSeconds, generateGpuMap, gpuSupport, previewSize, simulateGpuRegion, simulateGpuTrajectory, WEBGPU_PRECISION,
   type GpuMapFrame, type GpuSupport,
 } from "./webgpu";
 import { FLIP_CRITERION, readCellSamples, readManifest, type TileManifest } from "./saved-tiles";
@@ -37,7 +38,6 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
   return response.json();
 }
 
-const TIME_STEPS = [0.1, 0.01, 0.001] as const;
 const MAX_DURATION = 70;
 type AnimationPage = "map" | "single" | "multiple";
 type Selection = { cell: Cell; angles?: [number, number] };
@@ -60,10 +60,11 @@ type GpuMap = {
   remaining: number | null;
 };
 
-function formatEta(seconds: number): string {
-  const time = Math.max(0, Math.round(seconds));
-  return Math.floor(time / 60) + "m " + String(time % 60).padStart(2, "0") + "s";
-}
+type GenerationRun = {
+  request: AbortController;
+  paused: { at: number; ready: Promise<void>; resume: () => void } | null;
+  pausedMs: number;
+};
 
 function drawMap(
   canvas: HTMLCanvasElement, view: MapWindow, colors: Uint8ClampedArray,
@@ -122,12 +123,15 @@ function angleAt(index: number, size: number, precision: Precision): number {
 export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
+  const [lastGeneratedMap, setLastGeneratedMap] = useState<GpuMap | null>(null);
   const [savedManifest, setSavedManifest] = useState<TileManifest | null>(null);
-  const [gridSize, setGridSize] = useState(512);
   const [duration, setDuration] = useState(MAX_DURATION);
-  const [timeStep, setTimeStep] = useState<number>(0.01);
+  const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({ size: 512, dt: 0.01, duration: MAX_DURATION });
+  const [estimate, setEstimate] = useState<GenerationEstimate>(null);
+  const [generationError, setGenerationError] = useState("");
+  const [generationStatus, setGenerationStatus] = useState<GenerationStatus>(null);
+  const [generatorOpen, setGeneratorOpen] = useState(false);
   const [gpu, setGpu] = useState<GpuSupport | null>(null);
-  const [running, setRunning] = useState(false);
   const [loadedRows, setLoadedRows] = useState(0);
   const [savedError, setSavedError] = useState("");
   const [downloadAttempt, setDownloadAttempt] = useState(0);
@@ -149,7 +153,8 @@ export default function App() {
   const trajectoryRequest = useRef<AbortController | null>(null);
   const animationJob = useRef<AnimationJob | null>(null);
   const durationTimer = useRef<number | null>(null);
-  const gpuRequest = useRef<AbortController | null>(null);
+  const generation = useRef<GenerationRun | null>(null);
+  const estimateRequest = useRef<AbortController | null>(null);
   const savedWorker = useRef<Worker | null>(null);
   const rasterId = useRef(0);
 
@@ -174,7 +179,6 @@ export default function App() {
       if (request.signal.aborted) return;
       setMap(snapshot);
       setSavedManifest(manifest);
-      if (manifest?.size === 8192) setGridSize(8192);
     }
     void init().catch((reason) => {
       if (!request.signal.aborted) setError(String(reason));
@@ -187,12 +191,14 @@ export default function App() {
     return () => {
       request.abort();
       cancelPlayback();
-      gpuRequest.current?.abort();
+      generation.current?.request.abort();
+      generation.current?.paused?.resume();
+      estimateRequest.current?.abort();
     };
   }, [cancelPlayback]);
 
   const saved = gpuMap ? null : savedManifest;
-  const savedSelected = gridSize === 8192;
+  const running = generationStatus === "running" || generationStatus === "paused";
   const gridLimit = gpu?.gridLimit ?? 0;
   const dt = gpuMap?.dt ?? saved?.dt_s ?? map?.dt_s ?? 0.01;
   const savedPrecision = saved
@@ -318,53 +324,116 @@ export default function App() {
   }, [clearSelection]);
 
   function stopGeneration() {
-    gpuRequest.current?.abort();
-    setRunning(false);
+    const run = generation.current;
+    if (!run) return;
+    run.request.abort();
+    run.paused?.resume();
+    generation.current = null;
+    setGenerationStatus("stopped");
   }
 
-  function showSavedMap() {
+  function showMap(generated: GpuMap | null) {
     stopGeneration();
-    setGpuMap(null);
+    setGenerationStatus(null);
+    setGpuMap(generated);
+    setDuration(generated ? Number((generated.steps * generated.dt).toPrecision(6)) : MAX_DURATION);
     setWindow(null);
     clearSelection();
   }
 
-  function selectSize(size: number) {
-    setGridSize(size);
-    if (size === 8192) showSavedMap();
+  function changeGenerationConfig(config: GenerationConfig) {
+    estimateRequest.current?.abort();
+    setEstimate(null);
+    setGenerationError("");
+    setGenerationStatus(null);
+    setGenerationConfig(config);
+  }
+
+  async function estimateMap() {
+    if (generation.current || generationConfig.size > gridLimit) return;
+    estimateRequest.current?.abort();
+    const request = new AbortController();
+    estimateRequest.current = request;
+    setGenerationError("");
+    setEstimate({ state: "measuring" });
+    const { size, dt, duration } = generationConfig;
+    try {
+      const seconds = await estimateGpuMapSeconds(size, dt, Math.round(duration / dt), request.signal);
+      if (!request.signal.aborted) setEstimate({ state: "ready", seconds });
+    } catch (reason) {
+      if (request.signal.aborted) return;
+      setEstimate(null);
+      setGenerationError(String(reason));
+    }
+  }
+
+  function toggleGenerationPause() {
+    const run = generation.current;
+    if (!run) return;
+    if (run.paused) {
+      const pause = run.paused;
+      run.paused = null;
+      run.pausedMs += performance.now() - pause.at;
+      pause.resume();
+      setGenerationStatus("running");
+    } else {
+      let resume: () => void;
+      const ready = new Promise<void>((resolve) => { resume = resolve; });
+      run.paused = { at: performance.now(), ready, resume: () => resume() };
+      setGenerationStatus("paused");
+    }
   }
 
   async function generateMap() {
-    if (!map || gridSize > gridLimit || gridSize === 8192) return;
-    gpuRequest.current?.abort();
+    const { size, dt, duration } = generationConfig;
+    if (!map || generation.current || size > gridLimit || estimate?.state !== "ready") return;
     const request = new AbortController();
-    gpuRequest.current = request;
+    const { signal } = request;
+    const run: GenerationRun = { request, paused: null, pausedMs: 0 };
+    generation.current = run;
     clearSelection();
-    setRunning(true);
+    setGenerationError("");
+    setGenerationStatus("running");
     setWindow(null);
-    const total = Math.round(duration / timeStep);
-    const pixels = previewSize(gridSize);
-    setGpuMap({ size: gridSize, dt: timeStep, steps: total, frame: { step: 0, firstFlips: new Uint32Array(pixels ** 2) }, remaining: null });
+    setDuration(duration);
+    const total = Math.round(duration / dt);
+    const pixels = previewSize(size);
+    setGpuMap({ size, dt, steps: total, frame: { step: 0, firstFlips: new Uint32Array(pixels ** 2) }, remaining: estimate.seconds });
     let measuredFrom: { at: number; step: number } | null = null;
+    let completedMap: GpuMap | null = null;
+
+    async function waitUntilRunning() {
+      while (run.paused && !signal.aborted) await run.paused.ready;
+      signal.throwIfAborted();
+    }
+
     try {
-      await nextFrame(request.signal);
-      for await (const frame of generateGpuMap(gridSize, timeStep, total, request.signal)) {
-        if (request.signal.aborted) break;
-        const now = performance.now();
-        const remaining = measuredFrom && frame.step > measuredFrom.step && frame.step < total
-          ? (now - measuredFrom.at) / 1000 * (total - frame.step) / (frame.step - measuredFrom.step)
-          : null;
-        setGpuMap({ size: gridSize, dt: timeStep, steps: total, frame, remaining });
+      await nextFrame(signal);
+      for await (const frame of generateGpuMap(size, dt, total, signal, waitUntilRunning)) {
+        await waitUntilRunning();
+        const now = performance.now() - run.pausedMs;
+        const complete = frame.step === total;
+        const remaining = complete ? null : measuredFrom && frame.step > measuredFrom.step
+          ? Math.max(0, now - measuredFrom.at) / 1000 * (total - frame.step) / (frame.step - measuredFrom.step)
+          : estimate.seconds;
+        const nextMap = { size, dt, steps: total, frame, remaining };
+        setGpuMap(nextMap);
         measuredFrom ??= { at: now, step: frame.step };
-        await nextFrame(request.signal);
+        if (complete) completedMap = nextMap;
+        else await nextFrame(signal);
+      }
+      if (!signal.aborted && completedMap) {
+        setLastGeneratedMap(completedMap);
+        setGenerationStatus("completed");
+        setGeneratorOpen(false);
       }
     } catch (reason) {
-      if (!request.signal.aborted) {
-        showSavedMap();
-        setError(String(reason));
+      if (!signal.aborted) {
+        showMap(null);
+        setGenerationError(String(reason));
       }
     } finally {
-      if (!request.signal.aborted) setRunning(false);
+      if (generation.current === run) generation.current = null;
     }
   }
 
@@ -681,33 +750,6 @@ export default function App() {
     <output>{duration} s</output>
   </label>;
 
-  const canGenerate = !savedSelected && gridSize <= gridLimit;
-  const remaining = gpuMap?.remaining;
-  const settings = <div className="map-settings">
-    <label className="map-setting">
-      Grid size{" "}
-      <select value={gridSize} disabled={running} onChange={(event) => selectSize(Number(event.target.value))}>
-        {[96, 512, 1024, 2048, 4096, 8192].map((size) => (
-          <option key={size} value={size}>{size} × {size}{size === 96 ? " (test)" : size === 8192 ? " (saved)" : ""}</option>
-        ))}
-      </select>
-    </label>
-    <label className="map-setting">
-      Time step (s){" "}
-      <select value={timeStep} disabled={running || savedSelected}
-        onChange={(event) => setTimeStep(Number(event.target.value))}>
-        {TIME_STEPS.map((step) => (
-          <option key={step} value={step}>{step}{step === 0.1 ? " (fast)" : ""}</option>
-        ))}
-      </select>
-    </label>
-    <button type="button" className="primary" disabled={running || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
-    {gpuMap && <button type="button" onClick={showSavedMap}>Saved map</button>}
-    {!savedSelected && gridLimit > 0 && !canGenerate && <p className="map-hint">
-      This grid exceeds the WebGPU device's storage limit.
-    </p>}
-  </div>;
-
   const info = <div className="map-info">
     <h2>Compute</h2>
     <dl>
@@ -721,7 +763,6 @@ export default function App() {
       <dt>Grid size</dt><dd>{size} × {size}</dd>
       <dt>Duration</dt><dd>{mapDuration} s</dd>
       {gpuMap && <><dt>Simulated time</dt><dd>{(gpuMap.frame.step * dt).toFixed(timeDigits)} / {mapDuration} s</dd></>}
-      {remaining != null && running && pending && <><dt>Estimated remaining</dt><dd>{formatEta(remaining)}</dd></>}
       {horizon !== mapDuration && <><dt>Shown through</dt><dd>{horizon} s</dd></>}
       <dt>Time step</dt><dd>{dt} s</dd>
       <dt>Precision</dt><dd>{precision}</dd>
@@ -748,7 +789,9 @@ export default function App() {
         </a>}
       </header>
       <div className="map-workspace">
-        {page === "map" ? <MapMenus settings={settings} info={info} />
+        {page === "map" ? <MapMenus savedAvailable={Boolean(savedManifest)} onSavedMap={() => showMap(null)}
+          onLastGeneratedMap={lastGeneratedMap ? () => showMap(lastGeneratedMap) : undefined}
+          onGenerate={() => setGeneratorOpen(true)} info={info} />
           : <div className="map-animation-settings">
             {page === "single" && !comparison && !computing && <form className="angle-entry" onSubmit={chooseAngles}>
               <label>θ₁ (°) <input name="theta1" type="number" min={-180} max={180} step="any" required /></label>
@@ -776,7 +819,8 @@ export default function App() {
               </div>
             </div>
             <p className="map-hint"><span className={pending ? "empty pending" : "empty"} /> {
-              pending ? running ? "Waiting for first flip" : "Pending at stop" : `No flip by ${horizon} s`
+              pending ? generationStatus === "paused" ? "Pending while paused"
+                : running ? "Waiting for first flip" : "Pending at stop" : `No flip by ${horizon} s`
             }</p>
           </div>
           {!comparison && !computing && <div className="map-dock">
@@ -799,13 +843,20 @@ export default function App() {
               resetZoom();
             }}>{computing ? "Cancel" : page === "single" ? "Choose another pendulum" : "Choose another region"}</button>
           </div>}
-          {running && <button type="button" className="stop" onClick={stopGeneration}>Stop generation</button>}
+          {running && <button type="button" onClick={() => setGeneratorOpen(true)}>Generation controls</button>}
           {saved && savedError && <p className="map-status" role="alert">
             Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
           </p>}
+          {generationError && !generatorOpen && <p className="map-status" role="alert">{generationError}</p>}
           {error && <p className="map-status" role="alert">{error}</p>}
         </aside>
       </div>
+      {generatorOpen && <GenerateMapDialog config={generationConfig} maxDuration={MAX_DURATION}
+        gpuName={gpuName} gpuLimit={gpu?.gridLimit} estimate={estimate} status={generationStatus}
+        progress={gpuMap && { completed: gpuMap.frame.step, total: gpuMap.steps, remaining: gpuMap.remaining }}
+        error={generationError} onConfigChange={changeGenerationConfig} onEstimate={estimateMap}
+        onStart={generateMap} onPause={toggleGenerationPause} onStop={stopGeneration}
+        onClose={() => setGeneratorOpen(false)} />}
       {candidate && <ConfirmPendulum angles={candidate.angles ?? anglesAt(candidate.cell)}
         onConfirm={() => playSingle(candidate)} onCancel={() => setCandidate(null)} />}
     </main>

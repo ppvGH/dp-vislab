@@ -1,9 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-type Props = { settings: ReactNode; info: ReactNode };
-type Menu = "settings" | "animations" | "info";
+type Props = {
+  onSavedMap: () => void;
+  savedAvailable: boolean;
+  onLastGeneratedMap?: () => void;
+  onGenerate: () => void;
+  info: ReactNode;
+};
+type Menu = "select-map" | "animations" | "info";
 
-export function MapMenus({ settings, info }: Props) {
+export function MapMenus({ onSavedMap, savedAvailable, onLastGeneratedMap, onGenerate, info }: Props) {
   const [open, setOpen] = useState<Menu | null>(null);
   const nav = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -30,8 +36,20 @@ export function MapMenus({ settings, info }: Props) {
     };
   }, [open]);
 
+  function choose(action?: () => void) {
+    if (!action) return;
+    setOpen(null);
+    trigger.current?.focus();
+    action();
+  }
+
   const items = [
-    { id: "settings", label: "Settings", content: settings },
+    { id: "select-map", label: "Select map", content: <div className="map-source-options">
+      <button type="button" disabled={!savedAvailable} onClick={() => choose(onSavedMap)}>Use saved map (8K, Δt 0.01 s)</button>
+      <button type="button" disabled={!onLastGeneratedMap}
+        onClick={() => choose(onLastGeneratedMap)}>Use last generated map</button>
+      <button type="button" aria-haspopup="dialog" onClick={() => choose(onGenerate)}>Generate</button>
+    </div> },
     { id: "animations", label: "Animations", content: <div className="animation-navigation">
       <a href="#single" onClick={() => setOpen(null)}>Single pendulum animation</a>
       <a href="#multiple" onClick={() => setOpen(null)}>Multiple pendulums animation</a>
