@@ -652,9 +652,10 @@ export default function App() {
     return cells.map(({ row, col }) => Math.round((map!.first_flip_s[row][col] ?? 0) / dt));
   }
 
-  function playSingle(selection: Selection) {
+  function playSingle(selection: Selection, demo = false) {
     const angles = selection.angles ?? anglesAt(selection.cell);
-    const target = centeredSquare({ row: 0, col: 0, size }, selection.cell, Math.min(viewSize, detailPixels));
+    const extent = Math.min(demo ? size : viewSize, detailPixels);
+    const target = centeredSquare({ row: 0, col: 0, size }, selection.cell, extent);
     startAnimation(target, 1, async (signal, playbackSteps, palette) => {
       const { row, col } = selection.cell;
       const [trajectory, mapSamples] = await Promise.all([
@@ -663,7 +664,10 @@ export default function App() {
           : simulateTrajectory(initialState(angles), dt, playbackSteps, signal, precision),
         selection.angles ? undefined : selectedSamples([selection.cell], signal),
       ]);
-      return { kind: "single", angles, trajectory, flipColor: flipColor(palette, mapSamples?.[0] ?? trajectory.firstFlipSample) };
+      return {
+        kind: "single", angles, trajectory, flipColor: flipColor(palette, mapSamples?.[0] ?? trajectory.firstFlipSample),
+        autoPlay: demo, trail: demo ? { seconds: 4, opacity: 0.72 } : undefined,
+      };
     });
     setCell(selection.cell);
   }
@@ -705,6 +709,11 @@ export default function App() {
   }
 
   function watchDemo() {
+    if (page === "single") {
+      const angles: [number, number] = [120 * Math.PI / 180, 50 * Math.PI / 180];
+      playSingle({ cell: cellAtAngles(angles), angles }, true);
+      return;
+    }
     const point = cellAtAngles([101.05 * Math.PI / 180, 115.11 * Math.PI / 180]);
     playRegion(point, regionView(point), true);
   }
@@ -965,12 +974,14 @@ export default function App() {
                 {!comparison && <p>{animationInstruction}</p>}
               </div>
             </section>
-            {page === "multiple" && <section className="animation-demo" aria-labelledby="animation-demo-title">
+            <section className="animation-demo" aria-labelledby="animation-demo-title">
               <h2 id="animation-demo-title">Demo</h2>
-              <p>The map zooms in on a stability island, then shows how double pendulums move from slightly different starting angles.</p>
+              <p>{page === "single"
+                ? "The map zooms in, then the tip of the double pendulum traces two loops."
+                : "The map zooms in on a stability island, then shows how double pendulums move from slightly different starting angles."}</p>
               <button type="button" className="watch-demo" onClick={watchDemo}
                 disabled={!canInspect || size < 2 || zooming || computing > 0}>Watch demo</button>
-            </section>}
+            </section>
           </div>}
         <div className="map-content">{renderMap()}</div>
         <aside className="map-sidebar" aria-label="Map legend and tools">

@@ -3,16 +3,21 @@ import { createPortal } from "react-dom";
 import type { MapWindow, RegionGrid } from "./map-view";
 import type { RegionMotion, State, Trajectory } from "./trajectory";
 
-export type PendulumAnimation =
-  | { kind: "single"; angles: [number, number]; trajectory: Trajectory; flipColor: string }
-  | { kind: "region"; grid: RegionGrid; motion: RegionMotion; viewport: MapWindow; flipColors: string[]; autoPlay?: boolean };
+type Trail = { seconds: number; opacity: number };
+
+export type PendulumAnimation = { autoPlay?: boolean } & (
+  | { kind: "single"; angles: [number, number]; trajectory: Trajectory; flipColor: string; trail?: Trail }
+  | { kind: "region"; grid: RegionGrid; motion: RegionMotion; viewport: MapWindow; flipColors: string[] }
+);
 
 const BEFORE_FLIP = "#fff";
 const PENDULUM_OUTLINE = "#0b1119";
 const PENDULUM_RIM = "#eff5fa";
+const DEFAULT_TRAIL: Trail = { seconds: 0.9, opacity: 0.38 };
 
 function drawPendulum(
   ctx: CanvasRenderingContext2D, width: number, trajectory: Trajectory, step: number, color: string, dt: number,
+  trail = DEFAULT_TRAIL,
 ) {
   const center = width / 2;
   const length = width * 0.21;
@@ -22,16 +27,16 @@ function drawPendulum(
     return [x1, y1, x1 + length * Math.sin(theta2), y1 + length * Math.cos(theta2)];
   }
 
-  const history = Math.max(1, Math.round(0.9 / dt));
+  const history = Math.max(1, Math.round(trail.seconds / dt));
   const first = Math.max(0, step - history);
-  const stride = Math.max(1, Math.ceil(history / 40));
+  const stride = Math.max(1, Math.ceil(Math.round(DEFAULT_TRAIL.seconds / dt) / 40));
   ctx.strokeStyle = BEFORE_FLIP;
   ctx.lineWidth = Math.max(1, width * 0.0015);
   for (let from = first; from < step; from += stride) {
     const to = Math.min(step, from + stride);
     const [, , x0, y0] = geometry(trajectory.states[from]);
     const [, , x1, y1] = geometry(trajectory.states[to]);
-    ctx.globalAlpha = 0.38 * (1 - (step - to) / history);
+    ctx.globalAlpha = trail.opacity * (1 - (step - to) / history);
     ctx.beginPath();
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
@@ -169,7 +174,7 @@ export function PendulumComparison({ animation, digits, mapFrame, instructionsTa
         } else {
           const flip = animation.trajectory.firstFlipSample;
           const color = flip > 0 && step >= flip ? animation.flipColor : BEFORE_FLIP;
-          drawPendulum(ctx!, width, animation.trajectory, step, color, dt);
+          drawPendulum(ctx!, width, animation.trajectory, step, color, dt, animation.trail);
         }
       }
       if (playing) {
@@ -207,7 +212,7 @@ export function PendulumComparison({ animation, digits, mapFrame, instructionsTa
 
   function finishFade() {
     setFadeComplete(true);
-    if (animation.kind === "region" && animation.autoPlay && steps > 0) {
+    if (animation.autoPlay && steps > 0) {
       setAwaitingStart(false);
       setPlaying(true);
     }
