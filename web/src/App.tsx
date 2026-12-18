@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { simulateTrajectory, type Precision, type State } from "./trajectory";
 import { AngleAxes, type AngleExtent, type DegreeRange } from "./AngleAxes";
 import { ConfirmPendulum } from "./ConfirmPendulum";
+import { MapMenus } from "./MapMenus";
 import { PendulumComparison, type PendulumAnimation } from "./PendulumComparison";
 import { simulateWasmRegion } from "./pendulum-region";
 import {
@@ -199,13 +200,11 @@ export default function App() {
     : map?.precision ?? "float64";
   const precision = gpuMap ? WEBGPU_PRECISION : savedPrecision;
   const timeDigits = Math.min(9, Math.max(2, Math.ceil(-Math.log10(dt))));
-  const savedHorizon = saved ? Number((saved.steps * dt).toPrecision(6)) : null;
   const availableSteps = gpuMap?.steps ?? saved?.steps ?? map?.steps ?? 0;
   const steps = Math.min(availableSteps, Math.round(duration / dt));
   const size = gpuMap?.size ?? saved?.size ?? map?.theta1_rad.length ?? 0;
-  const row = window?.row ?? 0;
-  const col = window?.col ?? 0;
-  const viewSize = window?.size ?? size;
+  const view = window ?? { row: 0, col: 0, size };
+  const { row, col, size: viewSize } = view;
   const fullSamples = gpuMap?.frame.fullFirstFlips;
   const samples = fullSamples ?? gpuMap?.frame.firstFlips;
   const sourceSize = gpuMap && !fullSamples ? previewSize(size) : size;
@@ -368,8 +367,6 @@ export default function App() {
       if (!request.signal.aborted) setRunning(false);
     }
   }
-
-  const view = { row, col, size: viewSize };
 
   function zoomIn() {
     if (running || viewSize <= MIN_WINDOW) return;
@@ -626,24 +623,31 @@ export default function App() {
   }
 
   if (!map) {
-    return <main><p role={error ? "alert" : "status"}>{error || "Loading map…"}</p></main>;
+    return <main className="map-page">
+      <header className="map-header">
+        <p className="app-name">DP VisLab</p>
+        <h1>Time to first flip</h1>
+      </header>
+      <p className="map-status" role={error ? "alert" : "status"}>{error || "Loading map…"}</p>
+    </main>;
   }
 
-  const canGenerate = !savedSelected && gridSize <= gridLimit;
-  const remaining = gpuMap?.remaining;
   const adapter = gpuMap?.frame.adapterName ?? gpu?.adapterName;
+  const gpuName = adapter ?? (!gpu ? "Detecting…" : gridLimit ? "Name unavailable" : "Unavailable");
   const placing = canPlace && regionAnchor ? centeredSquare(view, regionAnchor, regionSide) : null;
   const square = placing ?? selectedRegion;
   const marked = square ? windowBounds(square) : saved && cell ? cellBounds(cell, cell) : null;
   const regionStyle = marked ? boxPosition(marked, view) : null;
   const canPan = Boolean(window) && !canPlace;
   const accumulating = Boolean(saved && loadedRows < saved.size);
+  const mapDuration = Number((availableSteps * dt).toPrecision(6));
   const title = page === "single" ? "Single pendulum animation"
     : page === "multiple" ? "Multiple pendulums animation" : "Time to first flip";
-  const instructions = page === "map" ? "Select an animation mode or zoom to explore the map."
-    : !canInspect ? "Finish the map or return to the saved map to select native cells."
+
+  const animationInstruction = computing ? "Preparing playback…"
+    : !canInspect ? "Finish generating the map or load the saved map to select native cells."
     : page === "single" ? "Choose a cell on the map or enter the initial angles."
-    : canPlace ? `Position the ${regionSide} × ${regionSide} square and click to prepare it. You can also use the arrow keys and Enter.`
+    : canPlace ? `Position the ${regionSide} × ${regionSide} square and click to confirm.`
     : "Choose a point to zoom to the native grid.";
 
   function renderMap() {
@@ -670,101 +674,138 @@ export default function App() {
   }
 
   const durationControl = <label className="time-control">
-    Duration <input type="range" min="10" max={MAX_DURATION} step="1" value={duration} disabled={running}
-      aria-label="Duration (seconds)" onChange={(event) => changeDuration(Number(event.target.value))} /> {duration} s
+    <span>Duration</span>
+    <input type="range" min="10" max={MAX_DURATION} step="1" value={duration} disabled={running}
+      aria-label="Duration (seconds)" aria-valuetext={duration + " s"}
+      onChange={(event) => changeDuration(Number(event.target.value))} />
+    <output>{duration} s</output>
   </label>;
 
+  const canGenerate = !savedSelected && gridSize <= gridLimit;
+  const remaining = gpuMap?.remaining;
+  const settings = <div className="map-settings">
+    <label className="map-setting">
+      Grid size{" "}
+      <select value={gridSize} disabled={running} onChange={(event) => selectSize(Number(event.target.value))}>
+        {[96, 512, 1024, 2048, 4096, 8192].map((size) => (
+          <option key={size} value={size}>{size} × {size}{size === 96 ? " (test)" : size === 8192 ? " (saved)" : ""}</option>
+        ))}
+      </select>
+    </label>
+    <label className="map-setting">
+      Time step (s){" "}
+      <select value={timeStep} disabled={running || savedSelected}
+        onChange={(event) => setTimeStep(Number(event.target.value))}>
+        {TIME_STEPS.map((step) => (
+          <option key={step} value={step}>{step}{step === 0.1 ? " (fast)" : ""}</option>
+        ))}
+      </select>
+    </label>
+    <button type="button" className="primary" disabled={running || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
+    {gpuMap && <button type="button" onClick={showSavedMap}>Saved map</button>}
+    {!savedSelected && gridLimit > 0 && !canGenerate && <p className="map-hint">
+      This grid exceeds the WebGPU device's storage limit.
+    </p>}
+  </div>;
+
+  const info = <div className="map-info">
+    <h2>Compute</h2>
+    <dl>
+      <dt>Backend</dt><dd>WebGPU</dd>
+      <dt>Precision</dt><dd>{WEBGPU_PRECISION}</dd>
+      <dt>GPU</dt><dd>{gpuName}</dd>
+    </dl>
+    <h2>Current map</h2>
+    <dl>
+      <dt>Source</dt><dd>{gpuMap ? "Generated" : saved ? "Saved" : "Saved overview"}</dd>
+      <dt>Grid size</dt><dd>{size} × {size}</dd>
+      <dt>Duration</dt><dd>{mapDuration} s</dd>
+      {gpuMap && <><dt>Simulated time</dt><dd>{(gpuMap.frame.step * dt).toFixed(timeDigits)} / {mapDuration} s</dd></>}
+      {remaining != null && running && pending && <><dt>Estimated remaining</dt><dd>{formatEta(remaining)}</dd></>}
+      {horizon !== mapDuration && <><dt>Shown through</dt><dd>{horizon} s</dd></>}
+      <dt>Time step</dt><dd>{dt} s</dd>
+      <dt>Precision</dt><dd>{precision}</dd>
+      <dt>Cells in view</dt><dd>{viewSize} × {viewSize}</dd>
+      {saved && accumulating && !savedError && <>
+        <dt>Native grid</dt><dd>Loading · {Math.floor(100 * loadedRows / saved.size)}%</dd>
+      </>}
+    </dl>
+    {gpuMap && Math.round(duration / dt) > availableSteps && <p className="map-hint">
+      Generate a new map for a longer simulated interval.
+    </p>}
+    <p className="map-hint">{nativeResolution ? "Native detail · One cell per pixel"
+      : saved ? "Area-averaged display" : "Map preview"}</p>
+  </div>;
+
   return (
-    <main>
-      <section className="map-page">
-        {page !== "map" && <a className="back-link" href="#map">Back to Time to first flip</a>}
+    <main className="map-page">
+      <header className="map-header">
+        <p className="app-name">DP VisLab</p>
         <h1>{title}</h1>
-        {page === "map" && <>
-          <nav className="animation-navigation" aria-label="Animation pages">
-            <a href="#single">Single pendulum animation</a>
-            <a href="#multiple">Multiple pendulums animation</a>
-          </nav>
-          <div className="map-controls">
-            <label>
-              Grid size{" "}
-              <select value={gridSize} disabled={running} onChange={(event) => selectSize(Number(event.target.value))}>
-                {[96, 512, 1024, 2048, 4096, 8192].map((size) => (
-                  <option key={size} value={size}>{size} × {size}{size === 96 ? " (test)" : size === 8192 ? " (saved)" : ""}</option>
+        {page !== "map" && <a className="back-link" href="#map">
+          <span className="back-label">Back to Time to first flip</span>
+          <span className="back-label-short">Back to map</span>
+        </a>}
+      </header>
+      <div className="map-workspace">
+        {page === "map" ? <MapMenus settings={settings} info={info} />
+          : <div className="map-animation-settings">
+            {page === "single" && !comparison && !computing && <form className="angle-entry" onSubmit={chooseAngles}>
+              <label>θ₁ (°) <input name="theta1" type="number" min={-180} max={180} step="any" required /></label>
+              <label>θ₂ (°) <input name="theta2" type="number" min={-180} max={180} step="any" required /></label>
+              <button type="submit" disabled={!canInspect}>Use angles</button>
+            </form>}
+            <section className="animation-instructions" aria-labelledby="animation-instructions-title">
+              <h2 id="animation-instructions-title">How to play</h2>
+              <p id="map-instructions">{animationInstruction}</p>
+            </section>
+          </div>}
+        <div className="map-content">{renderMap()}</div>
+        <aside className="map-sidebar" aria-label="Map legend and tools">
+          <div className="map-duration">{durationControl}</div>
+          <div className="map-legend">
+            <h2>First-flip time</h2>
+            <div className="legend" role="group" aria-label="Time to first flip">
+              <div className="scale" style={{ background: COLOR_SCALE }} />
+              <div className="ticks">
+                {[0, 0.25, 0.5, 0.75, 1].map((position) => (
+                  <span key={position} style={{ left: position * 100 + "%" }}>
+                    {Number((horizon * position ** 2).toFixed(1))} s
+                  </span>
                 ))}
-              </select>
-            </label>
-            <label>
-              Time step (s){" "}
-              <select value={timeStep} disabled={running || savedSelected}
-                onChange={(event) => setTimeStep(Number(event.target.value))}>
-                {TIME_STEPS.map((step) => (
-                  <option key={step} value={step}>{step}{step === 0.1 ? " (fast)" : ""}</option>
-                ))}
-              </select>
-            </label>
-            {durationControl}
-            <button type="button" className="primary" disabled={running || !canGenerate} onClick={generateMap}>Generate with WebGPU</button>
-            {running && <button type="button" className="stop" onClick={stopGeneration}>Stop generation</button>}
-            {gpuMap && <button type="button" onClick={showSavedMap}>Saved map</button>}
+              </div>
+            </div>
+            <p className="map-hint"><span className={pending ? "empty pending" : "empty"} /> {
+              pending ? running ? "Waiting for first flip" : "Pending at stop" : `No flip by ${horizon} s`
+            }</p>
           </div>
-          <p>WebGPU · {WEBGPU_PRECISION} · {adapter ?? (gpu ? "Unavailable" : "Detecting adapter…")}</p>
-          {!savedSelected && gridLimit > 0 && !canGenerate && <p>This grid exceeds the WebGPU device's storage limit.</p>}
-        </>}
-        {page !== "map" && <div className="map-controls">{durationControl}</div>}
-        {page === "single" && !comparison && !computing && <form className="angle-entry" onSubmit={chooseAngles}>
-          <label>θ₁ (°) <input name="theta1" type="number" min={-180} max={180} step="any" required /></label>
-          <label>θ₂ (°) <input name="theta2" type="number" min={-180} max={180} step="any" required /></label>
-          <button type="submit" disabled={!canInspect}>Use angles</button>
-        </form>}
-        {!comparison && !computing && <>
-          <div className="map-toolbar" role="group" aria-label="Map controls">
-            <button type="button" aria-pressed={dragMode === "select" || !canPan} onClick={() => setDragMode("select")}>Select</button>
-            <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running}>Pan</button>
-            <button type="button" disabled={running || viewSize <= MIN_WINDOW} onClick={zoomIn}>Zoom in</button>
-            <button type="button" disabled={running || !window} onClick={zoomOut}>Zoom out</button>
-            <button type="button" disabled={running || !window} onClick={resetZoom}>Reset zoom</button>
-            <button type="button" aria-pressed={nativeResolution} disabled={!canInspect}
-              onClick={() => nativeDetail()}>Native detail</button>
-          </div>
-          <p id="map-instructions" className="map-hint">{instructions}</p>
-        </>}
-        <p>{gpuMap ? "Live map" : "Saved map"} · {precision} · Δt {dt} s</p>
-        {gpuMap && <p>Simulated time {(gpuMap.frame.step * dt).toFixed(timeDigits)} / {Number((availableSteps * dt).toPrecision(6))} s</p>}
-        {gpuMap && Math.round(duration / dt) > availableSteps && <p className="map-hint">
-          The live map uses its generated duration. Generate a new map for a longer interval.
-        </p>}
-        {remaining != null && running && pending && <p>Estimated remaining time {formatEta(remaining)}</p>}
-        {saved && <p>Saved {saved.size} × {saved.size} map · {savedHorizon} s stored</p>}
-        <p>{nativeResolution ? "Native detail · One cell per pixel"
-          : saved ? "Area-averaged display" : "Map preview"} · {viewSize} × {viewSize} cells in view</p>
-        {saved && accumulating && !savedError && <p role="status">Loading native grid · {Math.floor(100 * loadedRows / saved.size)}%</p>}
-        {saved && savedError && <p role="alert">
-          Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
-        </p>}
-        {savedSelected && !saved && !gpuMap && <p>The high-resolution saved map is unavailable.</p>}
-        {renderMap()}
-        {comparison && mapFrame && <PendulumComparison key={comparison.id}
-          animation={comparison.animation} digits={timeDigits} mapFrame={mapFrame} />}
-        {computing > 0 && <p role="status">
-          {computing === 1 ? "Computing the trajectory…" : "Computing " + computing.toLocaleString("en") + " trajectories…"}
-        </p>}
-        {(comparison || computing > 0) && <button className="choose-again" type="button" onClick={() => {
-          clearSelection();
-          resetZoom();
-        }}>{computing ? "Cancel" : page === "single" ? "Choose another pendulum" : "Choose another region"}</button>}
-        {error && <p role="alert">{error}</p>}
-        <div className="legend">
-          <div className="scale" style={{ background: COLOR_SCALE }} />
-          <div className="ticks">
-            {[0, 0.25, 0.5, 0.75, 1].map((position) => (
-              <span key={position}>{Number((horizon * position ** 2).toFixed(1))} s</span>
-            ))}
-          </div>
-        </div>
-        {pending
-          ? <p><span className="empty pending" /> {running ? "Waiting for first flip" : "Pending at stop"}</p>
-          : <p><span className="empty" /> No flip by {horizon} s</p>}
-      </section>
+          {!comparison && !computing && <div className="map-dock">
+            <div className="map-toolbar" role="group" aria-label="Map controls">
+              <button type="button" aria-pressed={dragMode === "select" || !canPan} onClick={() => setDragMode("select")}>Select</button>
+              <button type="button" aria-pressed={dragMode === "pan" && canPan} onClick={() => setDragMode("pan")} disabled={!canPan || running}>Pan</button>
+              <button type="button" className="zoom-button" aria-label="Zoom out" title="Zoom out" disabled={running || !window} onClick={zoomOut}>−</button>
+              <button type="button" className="zoom-button" aria-label="Zoom in" title="Zoom in" disabled={running || viewSize <= MIN_WINDOW} onClick={zoomIn}>+</button>
+              <button type="button" disabled={running || !window} onClick={resetZoom}>Reset zoom</button>
+              <button type="button" aria-pressed={nativeResolution} disabled={!canInspect}
+                onClick={() => nativeDetail()}>Native detail</button>
+            </div>
+            <p id={page === "map" ? "map-instructions" : undefined} className="map-hint">Use the map controls to zoom or pan.</p>
+          </div>}
+          {(comparison || computing > 0) && <div className="map-playback">
+            {comparison && mapFrame && <PendulumComparison key={comparison.id}
+              animation={comparison.animation} digits={timeDigits} mapFrame={mapFrame} />}
+            <button className="choose-again" type="button" onClick={() => {
+              clearSelection();
+              resetZoom();
+            }}>{computing ? "Cancel" : page === "single" ? "Choose another pendulum" : "Choose another region"}</button>
+          </div>}
+          {running && <button type="button" className="stop" onClick={stopGeneration}>Stop generation</button>}
+          {saved && savedError && <p className="map-status" role="alert">
+            Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
+          </p>}
+          {error && <p className="map-status" role="alert">{error}</p>}
+        </aside>
+      </div>
       {candidate && <ConfirmPendulum angles={candidate.angles ?? anglesAt(candidate.cell)}
         onConfirm={() => playSingle(candidate)} onCancel={() => setCandidate(null)} />}
     </main>

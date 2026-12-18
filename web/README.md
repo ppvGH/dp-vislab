@@ -5,13 +5,15 @@ C++ simulator compiled to WebAssembly. Playback for a WebGPU map uses the
 same GPU kernel as its first-flip calculation.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
 
-Choose a grid size and time step, then select **Generate with WebGPU** to
-compute a new map in the browser. The whole grid advances on the same simulated clock. Cells
+Open **Settings**, choose a grid size and time step, then select
+**Generate with WebGPU** to compute a new map in the browser.
+
+The whole grid advances on the same simulated clock. Cells
 are white while they are waiting for a flip. Each cell takes its time color
 when either arm crosses the upward vertical. Cells still waiting at
 the end turn gray. Map generation stops integrating each cell at its first
 flip. Open one of the animation pages to replay trajectories through the
-full simulated interval. Select **Saved map** to switch back. **Stop generation**
+full simulated interval. Open **Settings** and select **Saved map** to switch back. **Stop generation**
 keeps the recorded flips visible and marks
 the remaining cells as pending. Start a new run to discard that map.
 
@@ -32,7 +34,7 @@ no flip by the selected horizon.
 
 ## Animate pendulums
 
-On **Time to first flip**, choose one of the animation pages.
+On **Time to first flip**, open **Animations** and choose a mode.
 
 - **Single pendulum animation** accepts a map cell or two initial angles
   in degrees. Confirm to zoom to the native grid and play over the map.
@@ -52,8 +54,9 @@ the animation. A pendulum starts white and takes its
 heatmap color at its first flip. For manually entered angles, the color
 comes from the same time scale. **Pause** holds the current frame.
 **Stop** returns to the start, **Restart** plays from the start, and the
-playback slider seeks directly to a frame. **Duration** changes the map's
-time filter and prepares the same selection again if playback is open.
+playback slider seeks directly to a frame. The right sidebar has **Duration**
+in all three views. It changes the map's time filter and prepares the same
+selection again if playback is open.
 
 The map axes show initial angles in degrees and follow zoom and pan.
 Use **Zoom in**, **Zoom out**, and **Reset zoom** to change the view.
