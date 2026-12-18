@@ -73,7 +73,7 @@ p { margin: 10px 0; }
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  width: 7.5rem;
+  width: 8.75rem;
   min-height: 36px;
   padding-inline: 12px;
   text-align: left;
@@ -94,6 +94,8 @@ p { margin: 10px 0; }
   border-color: var(--primary);
   color: var(--primary);
 }
+.map-menu-toggle.map-menu-action { padding-inline: 8px; white-space: nowrap; }
+.map-menu-toggle.map-menu-action::after { content: none; }
 .map-menu-panel {
   position: absolute;
   z-index: 4;
@@ -108,7 +110,12 @@ p { margin: 10px 0; }
 }
 .map-settings, .animation-navigation, .map-source-options { display: grid; gap: 10px; }
 .map-source-options { gap: 4px; }
-.map-source-options button { text-align: left; font-size: 0.875rem; padding: 8px; border-color: transparent; }
+.map-source-options + .map-source-options { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.map-source-options h2 { margin: 0 0 3px; font-size: 0.85rem; }
+.map-source-options p { margin: 0; color: var(--quiet); font-size: 0.85rem; }
+.map-source-options button { display: grid; gap: 3px; text-align: left; font-size: 0.875rem; padding: 8px; }
+.map-source-options button span { color: var(--quiet); font-size: 0.75rem; }
+.map-source-options button[aria-current="true"] { border-color: var(--primary); }
 .map-settings label { font-size: 0.86rem; font-weight: 600; }
 .map-setting { display: grid; gap: 4px; }
 .map-settings p { margin: 0; }

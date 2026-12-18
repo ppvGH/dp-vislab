@@ -40,6 +40,7 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 const MAX_DURATION = 70;
+const GENERATED_MAP_LIMIT = 3;
 type AnimationPage = "map" | "single" | "multiple";
 type Selection = { cell: Cell; angles?: [number, number] };
 type AnimationJob = {
@@ -62,6 +63,12 @@ type GpuMap = {
   model: PendulumModel;
   frame: GpuMapFrame;
   remaining: number | null;
+};
+
+type GeneratedMap = {
+  id: number;
+  completedAt: number;
+  map: GpuMap;
 };
 
 type GenerationRun = {
@@ -140,7 +147,7 @@ function regionGeometry(viewSize: number) {
 export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
-  const [lastGeneratedMap, setLastGeneratedMap] = useState<GpuMap | null>(null);
+  const [generatedMaps, setGeneratedMaps] = useState<GeneratedMap[]>([]);
   const [savedManifest, setSavedManifest] = useState<TileManifest | null>(null);
   const [duration, setDuration] = useState(MAX_DURATION);
   const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({
@@ -177,6 +184,7 @@ export default function App() {
   const animationJob = useRef<AnimationJob | null>(null);
   const durationTimer = useRef<number | null>(null);
   const generation = useRef<GenerationRun | null>(null);
+  const mapId = useRef(0);
   const estimateRequest = useRef<AbortController | null>(null);
   const zoomRequest = useRef(0);
   const savedWorker = useRef<Worker | null>(null);
@@ -511,7 +519,8 @@ export default function App() {
         else await nextFrame(signal);
       }
       if (!signal.aborted && completedMap) {
-        setLastGeneratedMap(completedMap);
+        const entry = { id: ++mapId.current, completedAt: Date.now(), map: completedMap };
+        setGeneratedMaps(previous => [entry, ...previous].slice(0, GENERATED_MAP_LIMIT));
         setGenerationStatus("completed");
         setGeneratorOpen(false);
       }
@@ -960,7 +969,7 @@ export default function App() {
         <dt>Length</dt><dd>{l} m</dd>
         <dt>Rod mass</dt><dd>{mu} kg</dd>
         <dt>Point mass</dt><dd>{m} kg</dd>
-        <dt>Position from pivot</dt><dd>{positionPercent(p)}%</dd>
+        {m > 0 && <><dt>Position from pivot</dt><dd>{positionPercent(p)}%</dd></>}
       </dl>
     </div>)}
     {gpuMap && Math.round(duration / dt) > availableSteps && <p className="map-hint">
@@ -979,8 +988,20 @@ export default function App() {
         </a>}
       </header>
       <div className="map-workspace">
-        {page === "map" ? <MapMenus savedAvailable={Boolean(savedManifest)} onSavedMap={() => showMap(null)}
-          onLastGeneratedMap={lastGeneratedMap ? () => showMap(lastGeneratedMap) : undefined}
+        {page === "map" ? <MapMenus savedMaps={[{
+          id: "saved-8k",
+          title: "8K · " + modelName(savedManifest?.model ?? POINT_MASSES),
+          details: "Δt " + (savedManifest?.dt_s ?? 0.01) + " s",
+          active: Boolean(saved),
+          select: savedManifest ? () => showMap(null) : undefined,
+        }]}
+          generatedMaps={generatedMaps.map(({ id, completedAt, map }) => ({
+            id,
+            title: `${modelName(map.model)} · ${map.size} × ${map.size}`,
+            details: `Δt ${map.dt} s · ${Number((map.steps * map.dt).toPrecision(6))} s · ${new Date(completedAt).toLocaleTimeString()}`,
+            active: gpuMap === map,
+            select: () => showMap(map),
+          }))}
           onGenerate={() => setGeneratorOpen(true)} info={info} />
           : <div className="map-animation-settings">
             {page === "single" && !comparison && !computing && !zooming && <form className="angle-entry" onSubmit={chooseAngles}>
