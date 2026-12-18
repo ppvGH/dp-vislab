@@ -21,16 +21,17 @@ initial angles.
 ## Web demo
 
 The web demo opens an 8,192 × 8,192 map of first-flip times at 70 seconds.
-From **Time to first flip**, choose **Single pendulum animation** to replay
-a map cell or enter initial angles in degrees. Choose **Multiple pendulums
+From **Animations**, choose **Single pendulum animation** to replay a map
+cell or enter initial angles in degrees. Choose **Multiple pendulums
 animation** to sample a square region and replay up to 676 pendulums on one
-clock. Both modes use the map's first-flip color scale and offer pause,
-restart, and seeking. [Live demo](https://ppvgh.github.io/dp-vislab/)
+clock. Select **Watch demo** in either mode to see a preset after the animated
+zoom and fade. Both modes offer pause, restart, and seeking.
+[Live demo](https://ppvgh.github.io/dp-vislab/)
 
-Saved-map playback uses the C++ simulator compiled to WebAssembly. Choose a
-grid and select **Generate with WebGPU** to compute a new float32 map and
-replay its trajectories on the GPU. The page shows the graphics adapter
-chosen by the browser.
+Saved-map playback uses the C++ simulator compiled to WebAssembly. To compute
+a new float32 map, open **Select map → Generate**, choose the settings,
+select **Estimate time**, then select **Start generation** when ready. The
+dialog shows the graphics adapter chosen by the browser.
 On Windows, if that is the integrated GPU and you want to use the dedicated
 one, set your browser to **High performance** in **Settings → System →
 Display → Graphics**. See the [Windows GPU instructions](web/README.md#choose-a-gpu-on-windows).

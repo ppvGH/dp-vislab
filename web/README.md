@@ -1,12 +1,12 @@
 # dp-vislab web demo
 
-The demo opens a saved first-flip map. Playback on the saved map uses the
-C++ simulator compiled to WebAssembly. Playback for a WebGPU map uses the
-same GPU kernel as its first-flip calculation.
+The demo opens a saved first-flip map. Saved-map selections and exact starting
+angles, including those in the Single demo, use the C++ simulator compiled to
+WebAssembly. Selections from a generated map use WebGPU.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
 
-Open **Select map → Generate**, choose the grid size, time step, and simulated
-duration, then select **Estimate time**. The browser runs a short WebGPU
+Open **Select map → Generate**, choose **Grid size**, **Time step (s)**, and
+**Simulation time**, then select **Estimate time**. The browser runs a short WebGPU
 benchmark using the selected settings. Review the estimate and select
 **Start generation** when ready. The window shows progress and the estimated
 time remaining, with **Pause**, **Resume**, and **Stop** controls. It closes
@@ -55,6 +55,14 @@ On **Time to first flip**, open **Animations** and choose a mode.
   shrinks to keep a regular grid. The arrow keys move the square and Enter
   selects it. The pendulums hold their initial positions during the fade.
   When the sidebar prompts you to start, press Enter or select **Play**.
+
+Both modes have a **Demo** card below **How to play**. Select **Watch demo**
+to zoom, dim the map, and start playback automatically.
+
+- **Single** starts at θ₁ = 120° and θ₂ = 50°. The four-second white trail
+  shows both loops traced by the tip of the second arm in the opening seconds.
+- **Multiple** centers the selection on the stability island near
+  θ₁ = 101.05° and θ₂ = 115.11°.
 
 In both modes, the map dims over two seconds and remains visible beneath
 the animation. A pendulum starts white and takes its
@@ -135,6 +143,8 @@ compares worker playback with single trajectories in float32 and float64,
 including the final frame when integration ends between regular playback frames.
 It also checks cancellation, the two-second fade, the Enter gate, pausing,
 seeking, restarting, and the switch from white to the first-flip color.
+It selects **Watch demo** in both modes and checks that playback starts
+automatically only after the fade.
 Both test pages report `PASS` or `FAIL`.
 [Open the animation integration test](http://127.0.0.1:5173/dp-vislab/tests/animation.html)
 
@@ -150,15 +160,17 @@ Both test pages report `PASS` or `FAIL`.
 4. Change **Simulation time** in either animation and check that playback uses the
    new interval for the same selection. Use the playback slider to inspect
    an instant within that interval.
+5. In both modes, select **Watch demo**. Check that the view zooms to the
+   preset and playback starts after the fade. Use **Choose another pendulum**
+   or **Choose another region** to return to manual selection.
 
 ## Generate and explore the saved high-resolution map
 
-The duration starts at 70 seconds. The 10–70 second slider is available on
-all three pages. It sets the integration horizon for new WebGPU maps and
-filters flip times in the current map up to its available horizon. Generate
-a new WebGPU map to extend that horizon. The time-step menu offers 0.01 s
-(faster, default) and 0.001 s (more accurate) for the next live run. The map
-label shows the step and precision of the data on screen.
+The **Simulation time** slider in **Generate** sets the integration horizon
+for a new WebGPU map. The sidebar slider filters the displayed map up to its
+available horizon. Both sliders run from 10 to 70 seconds. The time-step menu
+offers 0.01 s (faster, default) and 0.001 s (more accurate) for the next live
+run. **Info → Current map** shows the stored simulation time, step, and precision.
 
 The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, and
 4,096 cells per side for live generation. Live availability depends on the
@@ -168,15 +180,15 @@ bounded dispatches and sends back only the samples needed for each preview.
 The completed map includes every cell, so zooming reveals additional data.
 Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
 **Reset zoom** to return to a wider view. The same controls work on the
-saved JSON snapshot and on the tile pyramid.
+saved JSON snapshot and on the native tiled map.
 
-The **8,192 × 8,192** option opens the whole map from the native grid. A
+**Select map → Use saved map (8K, Δt 0.01 s)** opens the whole native grid. A
 web worker loads the native tiles and paints each completed strip. Every
 cell contributes to the display through an area-weighted average of the
 colors under each screen pixel. The first load transfers about 20 MB of
 compressed tiles for the published map. Zooming and panning reuse the same
 data. **Native detail** zooms to one cell per display pixel around the
-selected point or the center. The duration slider recolors the same data.
+selected point or the center. **Simulation time** recolors the same data.
 
 From a Python environment with dp-vislab built with CUDA, generate a
 70-second dataset from the repository root.
