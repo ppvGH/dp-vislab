@@ -63,4 +63,5 @@ if(BUILD_TESTING)
 
     add_test(NAME equilibrium_stays_at_rest COMMAND test_core)
     add_test(NAME map_stops_at_first_flip COMMAND test_core first-flip)
+    add_test(NAME parameterized_models COMMAND test_core models)
 endif()

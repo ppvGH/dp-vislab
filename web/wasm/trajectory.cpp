@@ -5,12 +5,12 @@
 
 namespace {
 
-template <typename Real>
+template <typename Real, typename... Model>
 emscripten::val simulate_trajectory(
-    Real theta1, Real theta2, Real omega1, Real omega2, Real dt, int steps)
+    Real theta1, Real theta2, Real omega1, Real omega2, Real dt, int steps, Model... model)
 {
     const auto trajectory = pendulum::simulate(
-        pendulum::State<Real>{theta1, theta2, omega1, omega2}, dt, steps);
+        pendulum::State<Real>{theta1, theta2, omega1, omega2}, dt, steps, model...);
 
     std::vector<Real> samples;
     samples.reserve(4 * trajectory.size());
@@ -28,14 +28,14 @@ emscripten::val simulate_trajectory(
     return result;
 }
 
-template <typename Real>
+template <typename Real, typename... Model>
 emscripten::val capture_angles(
-    Real theta1, Real theta2, Real omega1, Real omega2, Real dt, int steps, int stride)
+    Real theta1, Real theta2, Real omega1, Real omega2, Real dt, int steps, int stride, Model... model)
 {
     if (stride <= 0)
         throw std::invalid_argument("the capture stride must be positive");
     const auto trajectory = pendulum::simulate(
-        pendulum::State<Real>{theta1, theta2, omega1, omega2}, dt, steps);
+        pendulum::State<Real>{theta1, theta2, omega1, omega2}, dt, steps, model...);
     std::vector<float> angles;
     for (std::size_t sample = 0; sample < trajectory.size(); sample += stride) {
         const auto& state = trajectory[sample];
@@ -55,12 +55,26 @@ emscripten::val capture_angles(
     return result;
 }
 
+template <typename Real>
+void bind_trajectory(const char* coefficients, const char* simulate, const char* capture)
+{
+    using Model = pendulum::Coefficients<Real>;
+    emscripten::value_object<Model>(coefficients)
+        .field("a", &Model::a)
+        .field("b", &Model::b)
+        .field("c", &Model::c)
+        .field("g1", &Model::g1)
+        .field("g2", &Model::g2);
+    emscripten::function(simulate, &simulate_trajectory<Real>);
+    emscripten::function(simulate, &simulate_trajectory<Real, Model>);
+    emscripten::function(capture, &capture_angles<Real>);
+    emscripten::function(capture, &capture_angles<Real, Model>);
+}
+
 } // namespace
 
 EMSCRIPTEN_BINDINGS(dp_vislab)
 {
-    emscripten::function("simulateTrajectory", &simulate_trajectory<double>);
-    emscripten::function("simulateTrajectory32", &simulate_trajectory<float>);
-    emscripten::function("captureAngles", &capture_angles<double>);
-    emscripten::function("captureAngles32", &capture_angles<float>);
+    bind_trajectory<double>("Coefficients64", "simulateTrajectory", "captureAngles");
+    bind_trajectory<float>("Coefficients32", "simulateTrajectory32", "captureAngles32");
 }

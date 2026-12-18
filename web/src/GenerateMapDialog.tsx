@@ -1,4 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import {
+  checkedCoefficients, modelName, POINT_MASSES, positionPercent, UNIFORM_RODS, type PendulumModel, type Rod,
+} from "./pendulum-model";
 import { GPU_GRID_SIZES } from "./webgpu";
 
 const TIME_STEPS = [
@@ -6,7 +9,14 @@ const TIME_STEPS = [
   { value: 0.001, label: "0.001 (more accurate)" },
 ];
 
-export type GenerationConfig = { size: number; dt: number; duration: number };
+const ROD_FIELDS = [
+  { key: "l", label: "Length (m)" },
+  { key: "mu", label: "Rod mass (kg)" },
+  { key: "m", label: "Point mass (kg)" },
+  { key: "p", label: "Position from pivot (%)" },
+] as const;
+
+export type GenerationConfig = { size: number; dt: number; duration: number; model: PendulumModel };
 export type GenerationEstimate = { state: "measuring" } | { state: "ready"; seconds: number } | null;
 export type GenerationStatus = "running" | "paused" | "stopped" | "completed" | null;
 
@@ -40,6 +50,8 @@ export function GenerateMapDialog({
 }: Props) {
   const modal = useRef<HTMLDialogElement>(null);
   const gpuGuide = useRef<HTMLDialogElement>(null);
+  const preset = modelName(config.model);
+  const [customize, setCustomize] = useState(preset === "Custom");
   useEffect(() => {
     const dialog = modal.current;
     const guide = gpuGuide.current;
@@ -55,6 +67,18 @@ export function GenerateMapDialog({
   const supported = gpuLimit !== undefined && config.size <= gpuLimit;
   const steps = Math.round(config.duration / config.dt);
   const resultMiB = config.size ** 2 * (steps <= 65535 ? 2 : 4) / 2 ** 20;
+  let modelError = "";
+  try {
+    checkedCoefficients(config.model, "float32");
+  } catch (reason) {
+    modelError = reason instanceof Error ? reason.message : String(reason);
+  }
+
+  function changeRod(index: number, key: keyof Rod, value: number) {
+    const rod = { ...config.model[index], [key]: key === "p" ? value / 100 : value };
+    const model: PendulumModel = index === 0 ? [rod, config.model[1]] : [config.model[0], rod];
+    onConfigChange({ ...config, model });
+  }
 
   return <>
     <dialog ref={modal} className="generate-dialog" aria-labelledby="generate-title"
@@ -89,6 +113,35 @@ export function GenerateMapDialog({
           <output>{config.duration} s</output>
         </label>
       </div>
+      <section className="generate-model" aria-labelledby="model-title">
+        <h3 id="model-title">Model</h3>
+        <div className="model-controls">
+          <label className="visually-hidden" htmlFor="model-preset">Model preset</label>
+          <select id="model-preset" value={preset} disabled={active}
+            onChange={(event) => onConfigChange({
+              ...config, model: event.target.value === "Uniform rods" ? UNIFORM_RODS : POINT_MASSES,
+            })}>
+            <option>Point masses</option>
+            <option>Uniform rods</option>
+            {preset === "Custom" && <option disabled>Custom</option>}
+          </select>
+          <button type="button" aria-expanded={customize} aria-controls="model-rods"
+            onClick={() => setCustomize(!customize)}>Customize</button>
+        </div>
+        <div id="model-rods" className="model-rods" hidden={!customize}>
+          {config.model.map((rod, index) => <fieldset disabled={active} key={index}>
+            <legend>Rod {index + 1}</legend>
+            {ROD_FIELDS.map(({ key, label }) => <label key={key}>
+              {label}
+              <input type="number" step="any" min="0" max={key === "p" ? 100 : undefined} required
+                aria-label={`Rod ${index + 1} ${label}`}
+                value={Number.isNaN(rod[key]) ? "" : key === "p" ? positionPercent(rod.p) : rod[key]}
+                onChange={(event) => changeRod(index, key, event.currentTarget.valueAsNumber)} />
+            </label>)}
+          </fieldset>)}
+        </div>
+        {modelError && <p className="map-status" role="alert">{modelError}</p>}
+      </section>
       {!active && <div className="generate-estimate" role="status">
         {gpuLimit === 0 ? "WebGPU is unavailable."
           : gpuLimit === undefined ? "Detecting the WebGPU adapter…"
@@ -111,8 +164,9 @@ export function GenerateMapDialog({
           <button type="button" className="stop" onClick={onStop}>Stop</button>
           <button type="button" onClick={onPause}>{status === "paused" ? "Resume" : "Pause"}</button>
         </> : <>
-          <button type="button" disabled={!supported || measuring} onClick={onEstimate}>Estimate time</button>
-          <button type="button" className="primary" disabled={!supported || estimate?.state !== "ready"} onClick={onStart}>Start generation</button>
+          <button type="button" disabled={!supported || measuring || Boolean(modelError)} onClick={onEstimate}>Estimate time</button>
+          <button type="button" className="primary" disabled={!supported || estimate?.state !== "ready" || Boolean(modelError)}
+            onClick={onStart}>Start generation</button>
         </>}
       </div>
     </dialog>

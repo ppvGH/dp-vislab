@@ -1,15 +1,22 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
+type MapOption = {
+  id: string | number;
+  title: string;
+  details: string;
+  active: boolean;
+  select?: () => void;
+};
+
 type Props = {
-  onSavedMap: () => void;
-  savedAvailable: boolean;
-  onLastGeneratedMap?: () => void;
+  savedMaps: MapOption[];
+  generatedMaps: MapOption[];
   onGenerate: () => void;
   info: ReactNode;
 };
 type Menu = "select-map" | "animations" | "info";
 
-export function MapMenus({ onSavedMap, savedAvailable, onLastGeneratedMap, onGenerate, info }: Props) {
+export function MapMenus({ savedMaps, generatedMaps, onGenerate, info }: Props) {
   const [open, setOpen] = useState<Menu | null>(null);
   const nav = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -44,12 +51,21 @@ export function MapMenus({ onSavedMap, savedAvailable, onLastGeneratedMap, onGen
   }
 
   const items = [
-    { id: "select-map", label: "Select map", content: <div className="map-source-options">
-      <button type="button" disabled={!savedAvailable} onClick={() => choose(onSavedMap)}>Use saved map (8K, Δt 0.01 s)</button>
-      <button type="button" disabled={!onLastGeneratedMap}
-        onClick={() => choose(onLastGeneratedMap)}>Use last generated map</button>
-      <button type="button" aria-haspopup="dialog" onClick={() => choose(onGenerate)}>Generate</button>
-    </div> },
+    { id: "select-map", label: "Select map", content: <>
+      {[
+        { id: "saved-maps", title: "Saved maps", maps: savedMaps },
+        { id: "generated-maps", title: "Generated maps", maps: generatedMaps },
+      ].map(({ id, title, maps }) => <section key={id} id={id} className="map-source-options" aria-labelledby={id + "-title"}>
+        <h2 id={id + "-title"}>{title}</h2>
+        {maps.map(option => <button key={option.id} type="button" disabled={!option.select}
+          aria-current={option.active || undefined} onClick={() => choose(option.select)}>
+          <strong>{option.title}</strong>
+          <span>{option.details}</span>
+        </button>)}
+        {maps.length === 0 && <p>No maps generated yet.</p>}
+      </section>)}
+    </> },
+    { id: "generate", label: "Generate new map" },
     { id: "animations", label: "Animations", content: <div className="animation-navigation">
       <a href="#single" onClick={() => setOpen(null)}>Single pendulum animation</a>
       <a href="#multiple" onClick={() => setOpen(null)}>Multiple pendulums animation</a>
@@ -58,8 +74,16 @@ export function MapMenus({ onSavedMap, savedAvailable, onLastGeneratedMap, onGen
   ] as const;
 
   return <nav ref={nav} className="map-menus" aria-label="Map menus">
-    {items.map(({ id, label, content }) => (
-      <div className="map-menu" key={id}>
+    {items.map(item => {
+      const { id, label } = item;
+      if (id === "generate") {
+        return <button type="button" key={id} className="map-menu-toggle map-menu-action" aria-haspopup="dialog"
+          onClick={(event) => {
+            trigger.current = event.currentTarget;
+            choose(onGenerate);
+          }}>{label}</button>;
+      }
+      return <div className="map-menu" key={id}>
         <button type="button" className="map-menu-toggle" id={`map-menu-${id}`}
           aria-expanded={open === id} aria-controls={`map-panel-${id}`}
           onClick={(event) => {
@@ -70,9 +94,9 @@ export function MapMenus({ onSavedMap, savedAvailable, onLastGeneratedMap, onGen
         </button>
         <div className="map-menu-panel" id={`map-panel-${id}`} role="region"
           aria-labelledby={`map-menu-${id}`} hidden={open !== id}>
-          {content}
+          {item.content}
         </div>
-      </div>
-    ))}
+      </div>;
+    })}
   </nav>;
 }

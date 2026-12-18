@@ -5,7 +5,7 @@ angles, including those in the Single demo, use the C++ simulator compiled to
 WebAssembly. Selections from a generated map use WebGPU.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
 
-Open **Select map → Generate**, choose **Grid size**, **Time step (s)**, and
+Open **Generate new map**, choose **Grid size**, **Time step (s)**, and
 **Simulation time**, then select **Estimate time**. For larger maps, the browser
 uses a coarse simulation to sample when cells stop at their first flip. It then
 times several short runs at the requested grid size with the amount of work
@@ -13,15 +13,15 @@ expected at different points in the simulation. The result can vary with GPU
 load. Review the estimate and select
 **Start generation** when ready. The window shows progress and the estimated
 time remaining, with **Pause**, **Resume**, and **Stop** controls. It closes
-when the run completes. **Select map → Use last generated map** restores
-the latest completed run during the current page session.
+when the run completes. **Select map → Generated maps** lists the three most
+recent completed maps in the current page session, with their models.
 
 The whole grid advances on the same simulated clock. Cells
 are white while they are waiting for a flip. Each cell takes its time color
 when either arm crosses the upward vertical. Cells still waiting at
 the end turn gray. Map generation stops integrating each cell at its first
 flip. Open one of the animation pages to replay trajectories through the
-full simulated interval. Select **Select map → Use saved map** to switch back. **Stop**
+full simulated interval. Choose the 8K map under **Select map → Saved maps** to switch back. **Stop**
 keeps the recorded flips visible and marks
 the remaining cells as pending. Start a new run to discard that map.
 
@@ -85,7 +85,7 @@ use the arrow keys. On saved maps, panning reuses the loaded native grid.
 
 ## Choose a GPU on Windows
 
-**Generate → GPU detected** shows the WebGPU adapter reported by the browser.
+**Generate new map → GPU detected** shows the WebGPU adapter reported by the browser.
 Select **?** for the Windows setup guide. The
 browser may show a vendor and architecture in place of the GPU model. The
 demo requests high performance and the browser chooses the adapter.
@@ -170,11 +170,18 @@ Both test pages report `PASS` or `FAIL`.
 
 ## Generate and explore the saved high-resolution map
 
-The **Simulation time** slider in **Generate** sets the integration horizon
+The **Simulation time** slider in **Generate new map** sets the integration horizon
 for a new WebGPU map. The sidebar slider filters the displayed map up to its
 available horizon. Both sliders run from 10 to 70 seconds. The time-step menu
 offers 0.01 s (faster, default) and 0.001 s (more accurate) for the next live
 run. **Info → Current map** shows the stored simulation time, step, and precision.
+
+In **Generate new map → Model**, choose **Point masses** or **Uniform rods**. Use
+**Customize** to set each rod's length, uniform mass, point mass, and
+position from its own pivot (0% at the pivot, 100% at the tip).
+**Info → Model** shows the active map's parameters, including the position of
+each point mass present. Both animation pages use the active model, including
+Single with manually entered angles.
 
 The grid menu offers 96 × 96 for a quick test and 512, 1,024, 2,048, 4,096,
 and 8,192 cells per side for live generation. If the grid exceeds the
@@ -190,7 +197,8 @@ Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
 grids, the saved JSON snapshot, and the native tiled map. **Native detail**
 magnifies the region further if the current view already shows each cell.
 
-**Select map → Use saved map (8K, Δt 0.01 s)** opens the whole native grid. A
+The 8K **Point masses** entry under **Select map → Saved maps** opens the
+whole native grid with a 0.01 s step. A
 web worker loads the native tiles and paints each completed strip. Every
 cell contributes to the display through an area-weighted average of the
 colors under each screen pixel. The first load transfers about 20 MB of

@@ -11,6 +11,7 @@ import { ConfirmPendulum } from "./ConfirmPendulum";
 import { GenerateMapDialog, type GenerationConfig, type GenerationEstimate, type GenerationStatus } from "./GenerateMapDialog";
 import { MapMenus } from "./MapMenus";
 import { PendulumComparison, type PendulumAnimation } from "./PendulumComparison";
+import { modelName, POINT_MASSES, positionPercent, type PendulumModel } from "./pendulum-model";
 import { simulateWasmRegion } from "./pendulum-region";
 import {
   estimateGpuMapSeconds, generateGpuMap, gpuSupport, previewSize, simulateGpuRegion, simulateGpuTrajectory, WEBGPU_PRECISION,
@@ -39,6 +40,7 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 }
 
 const MAX_DURATION = 70;
+const GENERATED_MAP_LIMIT = 3;
 type AnimationPage = "map" | "single" | "multiple";
 type AngleUnit = "degrees" | "radians";
 type Selection = { cell: Cell; angles?: [number, number] };
@@ -59,8 +61,15 @@ type GpuMap = {
   size: number;
   dt: number;
   steps: number;
+  model: PendulumModel;
   frame: GpuMapFrame;
   remaining: number | null;
+};
+
+type GeneratedMap = {
+  id: number;
+  completedAt: number;
+  map: GpuMap;
 };
 
 type GenerationRun = {
@@ -139,10 +148,12 @@ function regionGeometry(viewSize: number) {
 export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
-  const [lastGeneratedMap, setLastGeneratedMap] = useState<GpuMap | null>(null);
+  const [generatedMaps, setGeneratedMaps] = useState<GeneratedMap[]>([]);
   const [savedManifest, setSavedManifest] = useState<TileManifest | null>(null);
   const [duration, setDuration] = useState(MAX_DURATION);
-  const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({ size: 512, dt: 0.01, duration: MAX_DURATION });
+  const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({
+    size: 512, dt: 0.01, duration: MAX_DURATION, model: POINT_MASSES,
+  });
   const [estimate, setEstimate] = useState<GenerationEstimate>(null);
   const [generationError, setGenerationError] = useState("");
   const [generationStatus, setGenerationStatus] = useState<GenerationStatus>(null);
@@ -175,6 +186,7 @@ export default function App() {
   const animationJob = useRef<AnimationJob | null>(null);
   const durationTimer = useRef<number | null>(null);
   const generation = useRef<GenerationRun | null>(null);
+  const mapId = useRef(0);
   const estimateRequest = useRef<AbortController | null>(null);
   const zoomRequest = useRef(0);
   const savedWorker = useRef<Worker | null>(null);
@@ -221,6 +233,8 @@ export default function App() {
   }, [cancelPlayback]);
 
   const saved = gpuMap ? null : savedManifest;
+  const activeModel = gpuMap?.model ?? saved?.model ?? POINT_MASSES;
+  const activeModelName = modelName(activeModel);
   const running = generationStatus === "running" || generationStatus === "paused";
   const gridLimit = gpu?.gridLimit ?? 0;
   const dt = gpuMap?.dt ?? saved?.dt_s ?? map?.dt_s ?? 0.01;
@@ -439,9 +453,9 @@ export default function App() {
     estimateRequest.current = request;
     setGenerationError("");
     setEstimate({ state: "measuring" });
-    const { size, dt, duration } = generationConfig;
+    const { size, dt, duration, model } = generationConfig;
     try {
-      const seconds = await estimateGpuMapSeconds(size, dt, Math.round(duration / dt), request.signal);
+      const seconds = await estimateGpuMapSeconds(size, dt, Math.round(duration / dt), request.signal, model);
       if (!request.signal.aborted) setEstimate({ state: "ready", seconds });
     } catch (reason) {
       if (request.signal.aborted) return;
@@ -468,7 +482,7 @@ export default function App() {
   }
 
   async function generateMap() {
-    const { size, dt, duration } = generationConfig;
+    const { size, dt, duration, model } = generationConfig;
     if (!map || generation.current || size > gridLimit || estimate?.state !== "ready") return;
     const request = new AbortController();
     const { signal } = request;
@@ -481,7 +495,8 @@ export default function App() {
     setDuration(duration);
     const total = Math.round(duration / dt);
     const pixels = previewSize(size);
-    setGpuMap({ size, dt, steps: total, frame: { step: 0, firstFlips: new Uint32Array(pixels ** 2) }, remaining: estimate.seconds });
+    const initialFrame = { step: 0, firstFlips: new Uint32Array(pixels ** 2) };
+    setGpuMap({ size, dt, steps: total, model, frame: initialFrame, remaining: estimate.seconds });
     let measuredFrom: { at: number; progress: number } | null = null;
     let completedMap: GpuMap | null = null;
 
@@ -492,7 +507,7 @@ export default function App() {
 
     try {
       await nextFrame(signal);
-      for await (const frame of generateGpuMap(size, dt, total, signal, waitUntilRunning)) {
+      for await (const frame of generateGpuMap(size, dt, total, signal, waitUntilRunning, model)) {
         await waitUntilRunning();
         const now = performance.now() - run.pausedMs;
         const progress = frame.progress ?? frame.step / total;
@@ -500,14 +515,15 @@ export default function App() {
         const remaining = complete ? null : measuredFrom && progress > measuredFrom.progress
           ? Math.max(0, now - measuredFrom.at) / 1000 * (1 - progress) / (progress - measuredFrom.progress)
           : estimate.seconds;
-        const nextMap = { size, dt, steps: total, frame, remaining };
+        const nextMap = { size, dt, steps: total, model, frame, remaining };
         setGpuMap(nextMap);
         if (frame.progress === undefined || frame.step === total) measuredFrom ??= { at: now, progress };
         if (complete) completedMap = nextMap;
         else await nextFrame(signal);
       }
       if (!signal.aborted && completedMap) {
-        setLastGeneratedMap(completedMap);
+        const entry = { id: ++mapId.current, completedAt: Date.now(), map: completedMap };
+        setGeneratedMaps(previous => [entry, ...previous].slice(0, GENERATED_MAP_LIMIT));
         setGenerationStatus("completed");
         setGeneratorOpen(false);
       }
@@ -667,12 +683,13 @@ export default function App() {
       const { row, col } = selection.cell;
       const [trajectory, mapSamples] = await Promise.all([
         gpuMap && !selection.angles
-          ? simulateGpuTrajectory(size, row, col, dt, playbackSteps, signal)
-          : simulateTrajectory(initialState(angles), dt, playbackSteps, signal, precision),
+          ? simulateGpuTrajectory(size, row, col, dt, playbackSteps, signal, activeModel)
+          : simulateTrajectory(initialState(angles), dt, playbackSteps, signal, precision, activeModel),
         selection.angles ? undefined : selectedSamples([selection.cell], signal),
       ]);
       return {
-        kind: "single", angles, trajectory, flipColor: flipColor(palette, mapSamples?.[0] ?? trajectory.firstFlipSample),
+        kind: "single", angles, trajectory, model: activeModel,
+        flipColor: flipColor(palette, mapSamples?.[0] ?? trajectory.firstFlipSample),
         autoPlay: demo, trail: demo ? { seconds: 4, opacity: 0.72 } : undefined,
       };
     });
@@ -700,14 +717,15 @@ export default function App() {
     startAnimation(viewport, grid.cells.length, async (signal, playbackSteps, palette) => {
       const [motion, mapSamples] = await Promise.all([
         gpuMap
-          ? simulateGpuRegion(size, grid.cells, dt, playbackSteps, signal)
+          ? simulateGpuRegion(size, grid.cells, dt, playbackSteps, signal, activeModel)
           : simulateWasmRegion({
             states: grid.cells.map((point) => initialState(anglesAt(point))), dt, steps: playbackSteps, precision,
+            model: activeModel,
           }, signal),
         selectedSamples(grid.cells, signal),
       ]);
       return {
-        kind: "region", grid, motion, viewport, autoPlay,
+        kind: "region", grid, motion, viewport, autoPlay, model: activeModel,
         flipColors: grid.cells.map((_, index) => flipColor(palette, mapSamples?.[index] ?? motion.firstFlips[index])),
       };
     });
@@ -961,6 +979,19 @@ export default function App() {
         <dt>Native grid</dt><dd>Loading · {Math.floor(100 * loadedRows / saved.size)}%</dd>
       </>}
     </dl>
+    <h2>Model</h2>
+    <dl>
+      <dt>Configuration</dt><dd>{activeModelName}</dd>
+    </dl>
+    {activeModel.map(({ l, mu, m, p }, index) => <div className="map-model-rod" key={index}>
+      <h3>Rod {index + 1}</h3>
+      <dl>
+        <dt>Length</dt><dd>{l} m</dd>
+        <dt>Rod mass</dt><dd>{mu} kg</dd>
+        <dt>Point mass</dt><dd>{m} kg</dd>
+        {m > 0 && <><dt>Position from pivot</dt><dd>{positionPercent(p)}%</dd></>}
+      </dl>
+    </div>)}
     {gpuMap && Math.round(duration / dt) > availableSteps && <p className="map-hint">
       Generate a new map for a longer simulated interval.
     </p>}
@@ -977,8 +1008,20 @@ export default function App() {
         </a>}
       </header>
       <div className="map-workspace">
-        {page === "map" ? <MapMenus savedAvailable={Boolean(savedManifest)} onSavedMap={() => showMap(null)}
-          onLastGeneratedMap={lastGeneratedMap ? () => showMap(lastGeneratedMap) : undefined}
+        {page === "map" ? <MapMenus savedMaps={[{
+          id: "saved-8k",
+          title: "8K · " + modelName(savedManifest?.model ?? POINT_MASSES),
+          details: "Δt " + (savedManifest?.dt_s ?? 0.01) + " s",
+          active: Boolean(saved),
+          select: savedManifest ? () => showMap(null) : undefined,
+        }]}
+          generatedMaps={generatedMaps.map(({ id, completedAt, map }) => ({
+            id,
+            title: `${modelName(map.model)} · ${map.size} × ${map.size}`,
+            details: `Δt ${map.dt} s · ${Number((map.steps * map.dt).toPrecision(6))} s · ${new Date(completedAt).toLocaleTimeString()}`,
+            active: gpuMap === map,
+            select: () => showMap(map),
+          }))}
           onGenerate={() => setGeneratorOpen(true)} info={info} />
           : <div className="map-animation-settings">
             {page === "single" && !comparison && !computing && !zooming && <form className="angle-entry" onSubmit={chooseAngles}>
@@ -999,7 +1042,9 @@ export default function App() {
             </section>
             <section className="animation-demo" aria-labelledby="animation-demo-title">
               <h2 id="animation-demo-title">Demo</h2>
-              <p>{page === "single"
+              <p>{activeModelName !== "Point masses" ? (page === "single"
+                ? "Watch the active model move from preset starting angles."
+                : "Compare the active model from nearby starting angles.") : page === "single"
                 ? "The map zooms in, then the tip of the double pendulum traces two loops."
                 : "The map zooms in on a stability island, then shows how double pendulums move from slightly different starting angles."}</p>
               <button type="button" className="watch-demo" onClick={watchDemo}
