@@ -882,7 +882,7 @@ export default function App() {
   } else if (candidate) {
     animationInstruction = <>Confirm the selection with <strong>Play animation</strong>.</>;
   } else if (canPlace) {
-    animationInstruction = `Position the ${regionSide} × ${regionSide} square with the pointer or arrow keys, then click to confirm.`;
+    animationInstruction = "Position the square with the pointer or arrow keys, then click or press Enter to confirm.";
   } else {
     animationInstruction = page === "single"
       ? <>Choose a map cell or enter both angles and select <strong>Use angles</strong>.</>
@@ -913,9 +913,9 @@ export default function App() {
   }
 
   const durationControl = <label className="time-control">
-    <span>Duration</span>
+    <span>Simulation time</span>
     <input type="range" min="10" max={MAX_DURATION} step="1" value={duration} disabled={running || zooming}
-      aria-label="Duration (seconds)" aria-valuetext={duration + " s"}
+      aria-label="Simulation time (seconds)" aria-valuetext={duration + " s"}
       onChange={(event) => changeDuration(Number(event.target.value))} />
     <output>{duration} s</output>
   </label>;
@@ -931,7 +931,7 @@ export default function App() {
     <dl>
       <dt>Source</dt><dd>{gpuMap ? "Generated" : saved ? "Saved" : "Saved overview"}</dd>
       <dt>Grid size</dt><dd>{size} × {size}</dd>
-      <dt>Duration</dt><dd>{mapDuration} s</dd>
+      <dt>Simulation time</dt><dd>{mapDuration} s</dd>
       {gpuMap && <><dt>Simulated time</dt><dd>{(gpuMap.frame.step * dt).toFixed(timeDigits)} / {mapDuration} s</dd></>}
       {horizon !== mapDuration && <><dt>Shown through</dt><dd>{horizon} s</dd></>}
       <dt>Time step</dt><dd>{dt} s</dd>
@@ -944,8 +944,6 @@ export default function App() {
     {gpuMap && Math.round(duration / dt) > availableSteps && <p className="map-hint">
       Generate a new map for a longer simulated interval.
     </p>}
-    <p className="map-hint">{nativeResolution ? "Native detail · One cell per pixel"
-      : saved ? "Area-averaged display" : "Map preview"}</p>
   </div>;
 
   return (

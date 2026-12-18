@@ -79,9 +79,9 @@ export function GenerateMapDialog({
           </select>
         </div>
         <label className="time-control">
-          <span>Duration</span>
+          <span>Simulation time</span>
           <input type="range" min="10" max={maxDuration} step="1" value={config.duration} disabled={active}
-            aria-label="Simulation duration (seconds)" aria-valuetext={config.duration + " s"}
+            aria-label="Simulation time (seconds)" aria-valuetext={config.duration + " s"}
             onChange={(event) => onConfigChange({ ...config, duration: Number(event.target.value) })} />
           <output>{config.duration} s</output>
         </label>

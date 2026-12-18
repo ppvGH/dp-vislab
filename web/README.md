@@ -61,7 +61,7 @@ the animation. A pendulum starts white and takes its
 heatmap color at its first flip. For manually entered angles, the color
 comes from the same time scale. **Pause** holds the current frame.
 **Stop** returns to the start, **Restart** plays from the start, and the
-playback slider seeks directly to a frame. The right sidebar has **Duration**
+playback slider seeks directly to a frame. The right sidebar has **Simulation time**
 in all three views. It changes the map's time filter and prepares the same
 selection again if playback is open.
 
@@ -140,14 +140,14 @@ Both test pages report `PASS` or `FAIL`.
 
 ### Check the full animation flows
 
-1. Open the map and check that **Duration** starts at 70 s.
+1. Open the map and check that **Simulation time** starts at 70 s.
 2. Open **Single pendulum animation** and use a map cell or enter two angles.
    Confirm the selection and check the white trail and the outlined first-flip color.
 3. Open **Multiple pendulums animation**. The first click opens the
    212 × 212 native view. The second selects the 108 × 108 square. Check the
    140 × 140 playback view, the 676 evenly spaced pendulums, and the margin
    around them. Wait for the sidebar prompt, then press Enter.
-4. Change **Duration** in either animation and check that playback uses the
+4. Change **Simulation time** in either animation and check that playback uses the
    new interval for the same selection. Use the playback slider to inspect
    an instant within that interval.
 
