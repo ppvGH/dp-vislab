@@ -8,6 +8,8 @@ export type PendulumAnimation =
   | { kind: "region"; grid: RegionGrid; motion: RegionMotion; viewport: MapWindow; flipColors: string[] };
 
 const BEFORE_FLIP = "#fff";
+const PENDULUM_OUTLINE = "#0b1119";
+const PENDULUM_RIM = "#eff5fa";
 
 function drawPendulum(
   ctx: CanvasRenderingContext2D, width: number, trajectory: Trajectory, step: number, color: string, dt: number,
@@ -20,10 +22,10 @@ function drawPendulum(
     return [x1, y1, x1 + length * Math.sin(theta2), y1 + length * Math.cos(theta2)];
   }
 
-  const history = Math.max(1, Math.round(0.65 / dt));
+  const history = Math.max(1, Math.round(0.9 / dt));
   const first = Math.max(0, step - history);
   const stride = Math.max(1, Math.ceil(history / 40));
-  ctx.strokeStyle = color;
+  ctx.strokeStyle = BEFORE_FLIP;
   ctx.lineWidth = Math.max(1, width * 0.0015);
   for (let from = first; from < step; from += stride) {
     const to = Math.min(step, from + stride);
@@ -38,17 +40,31 @@ function drawPendulum(
   ctx.globalAlpha = 1;
 
   const [x1, y1, x2, y2] = geometry(trajectory.states[step]);
-  ctx.fillStyle = color;
+  const arms = new Path2D();
+  arms.moveTo(center, center);
+  arms.lineTo(x1, y1);
+  arms.lineTo(x2, y2);
+  ctx.strokeStyle = PENDULUM_OUTLINE;
+  ctx.lineWidth = width * 0.011;
+  ctx.stroke(arms);
+  ctx.strokeStyle = PENDULUM_RIM;
+  ctx.lineWidth = width * 0.008;
+  ctx.stroke(arms);
+  ctx.strokeStyle = color;
   ctx.lineWidth = width * 0.006;
-  ctx.beginPath();
-  ctx.moveTo(center, center);
-  ctx.lineTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
+  ctx.stroke(arms);
+
+  ctx.fillStyle = color;
   for (const [x, y] of [[x1, y1], [x2, y2]]) {
     ctx.beginPath();
     ctx.arc(x, y, width * 0.009, 0, 2 * Math.PI);
     ctx.fill();
+    ctx.strokeStyle = PENDULUM_OUTLINE;
+    ctx.lineWidth = width * 0.0045;
+    ctx.stroke();
+    ctx.strokeStyle = PENDULUM_RIM;
+    ctx.lineWidth = width * 0.002;
+    ctx.stroke();
   }
 }
 
@@ -103,17 +119,18 @@ function drawRegion(
   }
 }
 
-export function PendulumComparison({ animation, digits, mapFrame }: {
+export function PendulumComparison({ animation, digits, mapFrame, instructionsTarget }: {
   animation: PendulumAnimation;
   digits: number;
   mapFrame: HTMLDivElement;
+  instructionsTarget?: HTMLDivElement | null;
 }) {
   const dt = animation.kind === "region" ? animation.motion.dt : animation.trajectory.times[1] ?? 1;
   const steps = animation.kind === "region" ? animation.motion.steps : animation.trajectory.times.length - 1;
   const lastTime = steps * dt;
-  const [playing, setPlaying] = useState(animation.kind === "single" && lastTime > 0);
-  const [awaitingStart, setAwaitingStart] = useState(animation.kind === "region");
-  const [fadeComplete, setFadeComplete] = useState(animation.kind === "single");
+  const [playing, setPlaying] = useState(false);
+  const [awaitingStart, setAwaitingStart] = useState(true);
+  const [fadeComplete, setFadeComplete] = useState(false);
   const [revision, setRevision] = useState(0);
   const clock = useRef(0);
   const label = useRef<HTMLSpanElement>(null);
@@ -191,16 +208,23 @@ export function PendulumComparison({ animation, digits, mapFrame }: {
   const promptAtTop = animation.kind === "region"
     && animation.grid.bounds.minRow + animation.grid.bounds.maxRow + 1
       <= 2 * animation.viewport.row + animation.viewport.size;
+  const waiting = awaitingStart && steps > 0;
+  const startPrompt = <>Press <kbd>Enter</kbd> or select <strong>Play</strong> to start.</>;
 
   return <>
     {createPortal(<>
       <div className="animation-dim" aria-hidden="true" onAnimationEnd={() => setFadeComplete(true)} />
       <canvas ref={canvas} className="animation-overlay" width={900} height={900}
         aria-label={animation.kind === "region" ? "Animated field of " + animation.grid.cells.length + " double pendulums" : "Double pendulum animation"} />
-      {awaitingStart && steps > 0 && <p className={promptAtTop ? "playback-prompt top" : "playback-prompt"} role="status">
-        {fadeComplete ? <>Press <kbd>Enter</kbd> to start.</> : "Preparing playback…"}
+      {!instructionsTarget && waiting && <p className={promptAtTop ? "playback-prompt top" : "playback-prompt"} role="status">
+        {fadeComplete ? startPrompt : "Preparing playback…"}
       </p>}
     </>, mapFrame)}
+    {instructionsTarget && createPortal(<p>
+      {waiting
+        ? fadeComplete ? startPrompt : "Wait for the map to darken."
+        : "Use the playback controls to pause, restart, or move to a specific time."}
+    </p>, instructionsTarget)}
     <div className="playback-controls">
       <button type="button" onClick={() => seek(0, false)} disabled={awaitingStart}>Stop</button>
       <button type="button" onClick={() => {
@@ -216,12 +240,16 @@ export function PendulumComparison({ animation, digits, mapFrame }: {
       </label>
       <span className="playback-clock"><span ref={label}>0 s</span> / {lastTime.toFixed(digits)} s</span>
     </div>
-    {animation.kind === "single" ? <p className="animation-details">
-      θ₁ {(animation.angles[0] * 180 / Math.PI).toFixed(2)}° · θ₂ {(animation.angles[1] * 180 / Math.PI).toFixed(2)}°
-      {animation.trajectory.firstFlipSample > 0
-        ? " · First flip " + animation.trajectory.times[animation.trajectory.firstFlipSample].toFixed(digits) + " s"
-        : " · No flip"}
-    </p> : <p className="animation-details">
+    {animation.kind === "single" ? <dl className="animation-details single-details">
+      <div><dt>θ₁</dt><dd>= {(animation.angles[0] * 180 / Math.PI).toFixed(2)}°</dd></div>
+      <div><dt>θ₂</dt><dd>= {(animation.angles[1] * 180 / Math.PI).toFixed(2)}°</dd></div>
+      <div className="single-flip-time">
+        <dt>First flip time</dt>
+        <dd>{animation.trajectory.firstFlipSample > 0
+          ? "= " + animation.trajectory.times[animation.trajectory.firstFlipSample].toFixed(digits) + " s"
+          : "No flip"}</dd>
+      </div>
+    </dl> : <p className="animation-details">
       {animation.grid.columns} × {animation.grid.rows} samples · {animation.grid.cells.length.toLocaleString("en")} pendulums
     </p>}
   </>;

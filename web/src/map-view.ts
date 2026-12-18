@@ -92,6 +92,16 @@ export function centeredSquare(view: MapWindow, center: Cell, size: number): Map
   return { row: view.row + position.row, col: view.col + position.col, size };
 }
 
+export function interpolateWindow(from: MapWindow, to: MapWindow, progress: number, mapSize: number): MapWindow {
+  const scale = from.size * (to.size / from.size) ** progress;
+  const size = Math.round(scale);
+  // Follow the same camera path as the zoom so an off-center target stays in view.
+  const travel = from.size === to.size ? progress : (from.size - scale) / (from.size - to.size);
+  const row = Math.round(from.row + (to.row - from.row) * travel);
+  const col = Math.round(from.col + (to.col - from.col) * travel);
+  return panWindow({ row: 0, col: 0, size }, mapSize, row, col);
+}
+
 export function insetWindow(view: MapWindow, padding: number): MapWindow {
   return { row: view.row + padding, col: view.col + padding, size: view.size - 2 * padding };
 }

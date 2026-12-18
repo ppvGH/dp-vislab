@@ -42,17 +42,19 @@ no flip by the selected horizon.
 On **Time to first flip**, open **Animations** and choose a mode.
 
 - **Single pendulum animation** accepts a map cell or two initial angles
-  in degrees. Confirm to zoom to the native grid and play over the map.
-  A short trail follows the tip of the second arm.
-- **Multiple pendulums animation** opens a 212 × 212 native view around
+  in degrees. Confirm to zoom smoothly into the native grid. After the map
+  darkens, press Enter or select **Play**.
+  A white trail follows the tip of the second arm, and the pendulum has an
+  outline to keep its first-flip color visible against the map.
+- **Multiple pendulums animation** zooms into a 212 × 212 native view around
   a chosen point. Position the 108 × 108 square and click to prepare
-  its 26 × 26 sample. The view zooms to 156 × 156 cells so the map remains
-  visible around the square. The pivots align with cells four positions
+  its 26 × 26 sample. The second zoom centers the square within a view up
+  to 140 × 140 cells. The pivots align with cells four positions
   apart in both directions and the outline leaves a two-cell margin
   around the sampling area. On smaller maps or at closer zoom, the selection
   shrinks to keep a regular grid. The arrow keys move the square and Enter
   selects it. The pendulums hold their initial positions during the fade.
-  When **Press Enter to start** appears, press Enter or select **Play**.
+  When the sidebar prompts you to start, press Enter or select **Play**.
 
 In both modes, the map dims over two seconds and remains visible beneath
 the animation. A pendulum starts white and takes its
@@ -139,11 +141,11 @@ Both test pages report `PASS` or `FAIL`.
 
 1. Open the map and check that **Duration** starts at 70 s.
 2. Open **Single pendulum animation** and use a map cell or enter two angles.
-   Confirm the selection and check the thin trail and the first-flip color.
+   Confirm the selection and check the white trail and the outlined first-flip color.
 3. Open **Multiple pendulums animation**. The first click opens the
    212 × 212 native view. The second selects the 108 × 108 square. Check the
-   156 × 156 playback view, the 676 evenly spaced pendulums, and the margin
-   around them. Wait for **Press Enter to start**, then press Enter.
+   140 × 140 playback view, the 676 evenly spaced pendulums, and the margin
+   around them. Wait for the sidebar prompt, then press Enter.
 4. Change **Duration** in either animation and check that playback uses the
    new interval for the same selection. Use the playback slider to inspect
    an instant within that interval.

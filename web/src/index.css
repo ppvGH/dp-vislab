@@ -155,6 +155,7 @@ p { margin: 10px 0; }
 }
 .animation-instructions h2 { margin: 0 0 7px; color: #e8f4ef; font-size: 0.9rem; }
 .animation-instructions p { margin: 0; }
+.animation-instructions kbd { color: var(--primary); }
 .map-sidebar {
   grid-column: 3;
   justify-self: end;
@@ -345,6 +346,17 @@ canvas { display: block; width: 100%; height: auto; background: #fff; }
 .playback-position { display: flex; flex: 1 1 10rem; }
 .playback-position input { width: 100%; }
 .animation-details { color: var(--quiet); font-size: 0.9rem; }
+.single-details {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  gap: 4px 12px;
+  margin: 10px 0;
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+}
+.single-details > div { display: flex; flex-wrap: wrap; column-gap: 4px; }
+.single-details dd { margin: 0; white-space: nowrap; }
+.single-flip-time { grid-column: 1 / -1; }
 .map-playback .playback-controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -424,6 +436,9 @@ canvas { display: block; width: 100%; height: auto; background: #fff; }
   .map-menu-toggle::after { margin-top: -3px; transform: rotate(45deg); }
   .map-menu-panel { inset: calc(100% + 7px) auto auto 0; width: min(17rem, 100%); }
   .angle-plot { grid-template-columns: 2.8rem minmax(0, 1fr); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animation-dim { animation-duration: 1ms; }
 }
 @media (max-width: 36rem) {
   .map-header { column-gap: 10px; }
