@@ -12,6 +12,8 @@ vertical. The C++ core uses a fixed-step fourth-order Runge–Kutta integrator.
 
 **[Open the live demo](https://ppvgh.github.io/dp-vislab/)**
 
+[![First-flip map for the saved 8K Uniform rods dataset, with angle axes, zoom controls, and a 70 s color scale](docs/images/first-flip-map.webp)](https://ppvgh.github.io/dp-vislab/)
+
 The web demo opens the **Uniform rods** first-flip map at 8,192 × 8,192,
 with a 0.01 s time step and 70 s of simulation. The **Point masses** map
 is also available under **Select map → Saved maps**.
@@ -20,6 +22,10 @@ cell or enter initial angles in degrees or radians. Choose **Multiple pendulums
 animation** to sample a square region and replay up to 676 pendulums on one
 clock. In Single, **Watch demo** traces a heart from θ₁ = 2.453 rad and
 θ₂ = −2.7727 rad. Both modes offer pause, restart, and seeking.
+
+| Single pendulum | Multiple pendulums |
+| --- | --- |
+| [![A double pendulum traces a heart at 3.32 s](docs/images/single-pendulum.webp)](docs/images/single-pendulum.webp) | [![A 26 by 26 grid of pendulums animates over the selected map region](docs/images/multiple-pendulums.webp)](docs/images/multiple-pendulums.webp) |
 
 Saved-map playback uses the C++ simulator compiled to WebAssembly. Open
 **Generate new map** to compute a float32 map with WebGPU at up to
