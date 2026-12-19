@@ -44,7 +44,7 @@ Display → Graphics**. See the [Windows GPU instructions](web/README.md#choose-
 ## Run locally
 
 Install the Python package and run the following command in your activated
-virtual environment. [Installation quickstart](docs/quickstart.md)
+virtual environment. [Installation quickstart](https://dp-vislab.readthedocs.io/en/latest/quickstart/)
 
 ```console
 dp-vislab map --model uniform-rods --show
@@ -55,11 +55,11 @@ window. Click a cell to animate its pendulum with the map's physical model.
 The CLI and Python API support **Point masses**, **Uniform rods**, and
 custom rod lengths, masses, and point-mass positions. Use the Python API
 to compute a single trajectory or generate a map on CPU or CUDA.
-[Local models](docs/quickstart.md#choose-a-model)
+[Local models](https://dp-vislab.readthedocs.io/en/latest/quickstart/#choose-a-model)
 
 The CLI exports grids beyond the browser's 8K generation limit as
 compressed tiles. With a CUDA-enabled installation, the following command
-generates a 16K map locally. [High-resolution export](docs/quickstart.md#export-high-resolution-maps)
+generates a 16K map locally. [High-resolution export](https://dp-vislab.readthedocs.io/en/latest/quickstart/#export-high-resolution-maps)
 
 ```console
 dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 16384 --dt 0.01 --seconds 70 --tiles build/flip-tiles-16k
@@ -67,9 +67,9 @@ dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 163
 
 ## Documentation
 
-- [User manual](docs/manual.md)
-- [Installation and examples](docs/quickstart.md)
-- [Physical model and first-flip definition](docs/model.md)
+The user manual, quickstart, and physical model are available on
+[Read the Docs](https://dp-vislab.readthedocs.io/en/latest/).
+
 - [Web demo, build, and deployment](web/README.md)
 - [Native C++ tests](docs/quickstart.md#run-the-native-c-tests)
 - [Browser tests](web/README.md#test-the-web-demo)

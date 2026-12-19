@@ -51,9 +51,8 @@ map color after its first flip and keeps moving to the playback horizon.
 
 ## Run locally
 
-Install dp-vislab in a 64-bit CPython 3.13 environment using the
-[quickstart](quickstart.md).
-Then run the following command.
+Install dp-vislab with 64-bit Python 3.13 by following the
+[quickstart](quickstart.md). Then run the following command.
 
 ```console
 dp-vislab map --size 96 --dt 0.01 --seconds 10 --show
