@@ -27,30 +27,8 @@ jobs:
       - name: Run CTest
         run: ctest --test-dir build/native --output-on-failure --no-tests=error
 
-      - name: Configure coverage build
-        run: >-
-          cmake -S . -B build/coverage
-          -DBUILD_PY=OFF -DBUILD_TESTING=ON
-          -DCMAKE_CXX_COMPILER=g++ -DCMAKE_BUILD_TYPE=Debug
-          -DDP_VISLAB_ENABLE_COVERAGE=ON
-
-      - name: Build with coverage
-        run: cmake --build build/coverage --parallel
-
-      - name: Collect coverage data
-        run: ctest --test-dir build/coverage --output-on-failure --no-tests=error
-
-      - name: Set up Python for gcovr
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.13'
-
-      - name: Generate coverage report
-        run: |
-          python -m pip install gcovr==8.9
-          mkdir -p build/coverage/report
-          python -m gcovr --root . --filter '^include/' --print-summary \
-            --html-details build/coverage/report/index.html build/coverage
+      - name: Generate C++ coverage
+        uses: ./.github/actions/cpp-coverage
 
       - name: Upload coverage report
         uses: actions/upload-artifact@v7

@@ -1,8 +1,8 @@
 import { flipColors, type MapWindow } from "./map-view";
-import type { GridSamples, TileManifest } from "./saved-tiles";
+import type { GridSamples, SavedManifest } from "./saved-tiles";
 
 export type RasterRequest = { type: "render"; id: number; view: MapWindow; pixels: number; steps: number; preview?: boolean };
-export type SavedMapRequest = { type: "load"; manifest: TileManifest } | RasterRequest;
+export type SavedMapRequest = { type: "load"; manifest: SavedManifest } | RasterRequest;
 export type SavedMapEvent =
   | { type: "progress"; rows: number }
   | { type: "raster"; id: number; width: number; height: number; top: number; buffer: ArrayBuffer }

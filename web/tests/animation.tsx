@@ -154,6 +154,11 @@ async function checkDemos() {
       const duration = fade?.effect?.getComputedTiming().activeDuration;
       check(fade && slider && typeof duration === "number" && duration > 0 && Number.isFinite(duration),
         `${title} demo has no timed fade or playback slider`);
+      if (page === "single") {
+        const angles = Array.from(host.querySelectorAll(".single-details dd")).slice(0, 2).map(dd => dd.textContent);
+        const expected = [2.453, -2.7727].map(angle => "= " + (angle * 180 / Math.PI).toFixed(2) + "°");
+        check(angles.join("/") === expected.join("/"), "Single did not use the heart demo's starting angles");
+      }
 
       fade.pause();
       fade.currentTime = duration / 2;
@@ -235,7 +240,8 @@ async function checkMapModels() {
     check(shown.join(",") === positions.join(","), "Info showed the wrong point mass positions");
     click("Info");
   }
-  const savedChoice = () => host.querySelector<HTMLButtonElement>("#saved-maps button");
+  const savedChoice = (model: string) => Array.from(host.querySelectorAll<HTMLButtonElement>("#saved-maps button"))
+    .find(choice => choice.textContent?.includes("8K · " + model));
   const generatedChoices = () => Array.from(host.querySelectorAll<HTMLButtonElement>("#generated-maps button"));
   function chooseMap(choice: HTMLButtonElement | null | undefined) {
     check(choice && !choice.disabled && !choice.closest("[hidden]"), "The map choice is unavailable");
@@ -285,10 +291,13 @@ async function checkMapModels() {
     const entries = Array.from(host.querySelectorAll(".map-menu-toggle"), element => element.textContent);
     check(entries.join("|") === "Select map|Generate new map|Animations|Info", "The left menu has the wrong entries or order");
     click("Select map");
-    await until(() => savedChoice()?.disabled === false, "The 8K map did not load");
-    check(savedChoice()?.textContent?.includes("8K · Point masses") && generatedChoices().length === 0,
-      "Select map did not separate the 8K map from generated maps");
-    chooseMap(savedChoice());
+    await until(() => savedChoice("Uniform rods")?.disabled === false && savedChoice("Point masses")?.disabled === false,
+      "The 8K maps did not load");
+    check(savedChoice("Uniform rods")?.getAttribute("aria-current") === "true" && generatedChoices().length === 0,
+      "The demo did not start with the saved Uniform rods map");
+    await checkInfo("8192 × 8192", "Uniform rods", [], 70);
+    click("Select map");
+    chooseMap(savedChoice("Point masses"));
     await checkInfo("8192 × 8192", "Point masses", ["100%", "100%"], 70);
 
     click("Generate new map");
@@ -324,7 +333,7 @@ async function checkMapModels() {
     await checkSingle(customTrack.firstFlipSample / 100);
 
     click("Select map");
-    chooseMap(savedChoice());
+    chooseMap(savedChoice("Point masses"));
     await checkInfo("8192 × 8192", "Point masses", ["100%", "100%"], 70);
     await checkSingle(savedTrack.firstFlipSample / 100);
 

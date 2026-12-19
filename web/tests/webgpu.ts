@@ -1,5 +1,5 @@
 import { estimateGpuMapSeconds, generateGpuMap, gpuGridLimit, previewSize, simulateGpuRegion, simulateGpuTrajectory } from "../src/webgpu";
-import { decodeTileSamples, readCellSamples, readManifest, type TileManifest } from "../src/saved-tiles";
+import { decodeTileSamples, readCellSamples, readManifest, SAVED_MAPS, type TileManifest } from "../src/saved-tiles";
 import { renderRows, type RasterRequest } from "../src/saved-raster";
 import { playbackFrameCount, simulateTrajectory, type State } from "../src/trajectory";
 import { modelName, UNIFORM_RODS, type PendulumModel } from "../src/pendulum-model";
@@ -179,21 +179,27 @@ async function testParameterizedModels() {
 
 async function testSavedModel() {
   const signal = new AbortController().signal;
-  const manifest = await readManifest(signal);
-  check(manifest?.size === 8192 && manifest.model && modelName(manifest.model) === "Point masses",
-    "The 8K map is missing its Point masses model");
-  const cells = [{ row: 14, col: 63 }, { row: 88, col: 94 }, { row: 0, col: 49 }]
-    .map(({ row, col }) => ({ row: Math.floor((row + 0.5) * 8192 / 96), col: Math.floor((col + 0.5) * 8192 / 96) }));
-  const samples = await readCellSamples(manifest, cells, signal);
-  const pi = Math.fround(Math.PI);
-  const spacing = Math.fround(2 * pi / manifest.size);
-  const angle = (index: number) => Math.fround(-pi + Math.fround((index + 0.5) * spacing));
-  for (const [index, { row, col }] of cells.entries()) {
-    const trajectory = await simulateTrajectory([angle(col), angle(row), 0, 0],
-      manifest.dt_s, 1000, signal, "float32", manifest.model);
-    check(samples[index] > 0 && Math.abs(samples[index] - trajectory.firstFlipSample) <= 1,
-      "The 8K tiles and Point masses playback disagree on a sampled flip");
+  const cells = [{ row: 7552, col: 8064 }, { row: 42, col: 4224 }, { row: 4096, col: 4096 }];
+  const flipsAtFirstCell = [];
+  for (const { id, name } of SAVED_MAPS) {
+    const manifest = await readManifest(signal, id);
+    check(manifest?.size === 8192 && manifest.model && modelName(manifest.model) === name
+      && manifest.dt_s === 0.01 && manifest.steps === 7000 && manifest.version === 3 && manifest.precision === "float32",
+      "The 8K manifest has the wrong parameters for " + name);
+    const samples = await readCellSamples(manifest, cells, signal);
+    check(samples[0] > 0 && samples[1] > 0 && samples[2] === 0, "The saved map fixture lacks crossings or a stable cell");
+    flipsAtFirstCell.push(samples[0]);
+    const pi = Math.fround(Math.PI);
+    const spacing = Math.fround(2 * pi / manifest.size);
+    const angle = (index: number) => Math.fround(-pi + Math.fround((index + 0.5) * spacing));
+    for (const [index, { row, col }] of cells.entries()) {
+      const trajectory = await simulateTrajectory([angle(col), angle(row), 0, 0],
+        manifest.dt_s, 1000, signal, "float32", manifest.model);
+      check(Math.abs(samples[index] - trajectory.firstFlipSample) <= 1,
+        "The 8K tiles and playback disagree on a sampled flip for " + name);
+    }
   }
+  check(flipsAtFirstCell[0] !== flipsAtFirstCell[1], "Both saved entries loaded the same tiles");
 }
 
 async function testScaling() {

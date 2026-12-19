@@ -36,6 +36,14 @@ jobs:
           npm ci
           npm run build
 
+      - name: Generate C++ coverage
+        uses: ./.github/actions/cpp-coverage
+
+      - name: Add the coverage badge to the site
+        run: |
+          mkdir -p web/dist/badges
+          cp build/coverage/report/cpp-coverage.svg web/dist/badges/
+
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist

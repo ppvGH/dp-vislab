@@ -14,7 +14,7 @@ export type PendulumAnimation = { autoPlay?: boolean; model?: PendulumModel } & 
 const BEFORE_FLIP = "#fff";
 const PENDULUM_OUTLINE = "#0b1119";
 const PENDULUM_RIM = "#eff5fa";
-const DEFAULT_TRAIL: Trail = { seconds: 0.9, opacity: 0.38 };
+const DEFAULT_TRAIL: Trail = { seconds: 3, opacity: 0.58 };
 
 function endpoints(x: number, y: number, theta1: number, theta2: number, l1: number, l2: number) {
   const x1 = x + l1 * Math.sin(theta1);
@@ -51,7 +51,7 @@ function drawPendulum(
 
   const history = Math.max(1, Math.round(trail.seconds / dt));
   const first = Math.max(0, step - history);
-  const stride = Math.max(1, Math.ceil(Math.round(DEFAULT_TRAIL.seconds / dt) / 40));
+  const stride = Math.max(1, Math.ceil(history / 160));
   ctx.strokeStyle = BEFORE_FLIP;
   ctx.lineWidth = Math.max(1, width * 0.0015);
   for (let from = first; from < step; from += stride) {

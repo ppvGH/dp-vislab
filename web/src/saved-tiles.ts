@@ -3,7 +3,11 @@ import type { Cell } from "./map-view";
 import { checkedCoefficients, type PendulumModel } from "./pendulum-model";
 
 export const FLIP_CRITERION = "upright-crossing";
-const tileRoot = import.meta.env.BASE_URL + "flip-tiles-upright/";
+export const SAVED_MAPS = [
+  { id: "uniform-rods", directory: "flip-tiles-uniform-rods", name: "Uniform rods" },
+  { id: "point-masses", directory: "flip-tiles-upright", name: "Point masses" },
+] as const;
+export type SavedMapId = typeof SAVED_MAPS[number]["id"];
 
 export type TileManifest = {
   flip_criterion: typeof FLIP_CRITERION;
@@ -18,14 +22,20 @@ export type TileManifest = {
 );
 
 export type GridSamples = Uint16Array | Uint32Array;
+export type SavedManifest = TileManifest & { dataset: SavedMapId };
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+
+function tileRoot(dataset: SavedMapId): string {
+  const map = SAVED_MAPS.find(({ id }) => id === dataset)!;
+  return import.meta.env.BASE_URL + map.directory + "/";
+}
 
 function sampleBytes(manifest: TileManifest): 2 | 4 {
   return manifest.version === 2 ? 2 : manifest.sample_bytes;
 }
 
-export async function readManifest(signal: AbortSignal): Promise<TileManifest | null> {
-  const response = await fetch(tileRoot + "manifest.json", { signal });
+export async function readManifest(signal: AbortSignal, dataset: SavedMapId): Promise<SavedManifest | null> {
+  const response = await fetch(tileRoot(dataset) + "manifest.json", { signal });
   if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
 
   const manifest: TileManifest = await response.json();
@@ -43,7 +53,7 @@ export async function readManifest(signal: AbortSignal): Promise<TileManifest | 
     if (!Array.isArray(manifest.model) || manifest.model.length !== 2) throw new Error("Invalid saved map model.");
     checkedCoefficients(manifest.model, manifest.version === 3 ? manifest.precision : "float64");
   }
-  return manifest;
+  return { ...manifest, dataset };
 }
 
 export function decodeTileSamples(manifest: TileManifest, bytes: ArrayBuffer): GridSamples {
@@ -60,9 +70,9 @@ export function decodeTileSamples(manifest: TileManifest, bytes: ArrayBuffer): G
 }
 
 async function readTile(
-  manifest: TileManifest, row: number, col: number, signal: AbortSignal,
+  manifest: SavedManifest, row: number, col: number, signal: AbortSignal,
 ): Promise<GridSamples> {
-  const response = await fetch(tileRoot + manifest.size + "/" + row + "-" + col + ".bin.gz", { signal });
+  const response = await fetch(tileRoot(manifest.dataset) + manifest.size + "/" + row + "-" + col + ".bin.gz", { signal });
   if (!response.ok) throw new Error("Could not load the saved map tile (" + response.status + ").");
   let bytes = await response.arrayBuffer();
   const header = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2));
@@ -76,7 +86,7 @@ async function readTile(
 }
 
 export async function readCellSamples(
-  manifest: TileManifest, cells: Cell[], signal: AbortSignal,
+  manifest: SavedManifest, cells: Cell[], signal: AbortSignal,
 ): Promise<number[]> {
   const width = manifest.tile_size;
   const tiles = new Map<number, Promise<GridSamples>>();
@@ -95,7 +105,7 @@ export async function readCellSamples(
 }
 
 export async function readNativeGrid(
-  manifest: TileManifest, onRows: (samples: GridSamples, readyRows: number) => void,
+  manifest: SavedManifest, onRows: (samples: GridSamples, readyRows: number) => void,
 ): Promise<void> {
   const { size, tile_size: tileSize } = manifest;
   const side = size / tileSize;

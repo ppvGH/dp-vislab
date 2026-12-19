@@ -11,13 +11,13 @@ import { ConfirmPendulum } from "./ConfirmPendulum";
 import { GenerateMapDialog, type GenerationConfig, type GenerationEstimate, type GenerationStatus } from "./GenerateMapDialog";
 import { MapMenus } from "./MapMenus";
 import { PendulumComparison, type PendulumAnimation } from "./PendulumComparison";
-import { modelName, POINT_MASSES, positionPercent, type PendulumModel } from "./pendulum-model";
+import { modelName, POINT_MASSES, positionPercent, UNIFORM_RODS, type PendulumModel } from "./pendulum-model";
 import { simulateWasmRegion } from "./pendulum-region";
 import {
   estimateGpuMapSeconds, generateGpuMap, gpuSupport, previewSize, simulateGpuRegion, simulateGpuTrajectory, WEBGPU_PRECISION,
   type GpuMapFrame, type GpuSupport,
 } from "./webgpu";
-import { FLIP_CRITERION, readCellSamples, readManifest, type TileManifest } from "./saved-tiles";
+import { FLIP_CRITERION, readCellSamples, readManifest, SAVED_MAPS, type SavedManifest, type SavedMapId } from "./saved-tiles";
 import type { SavedMapEvent, SavedMapRequest } from "./saved-raster";
 
 type MapData = {
@@ -41,6 +41,7 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 
 const MAX_DURATION = 70;
 const GENERATED_MAP_LIMIT = 3;
+const HEART_ANGLES: [number, number] = [2.453, -2.7727];
 type AnimationPage = "map" | "single" | "multiple";
 type AngleUnit = "degrees" | "radians";
 type Selection = { cell: Cell; angles?: [number, number] };
@@ -160,7 +161,8 @@ export default function App() {
   const [map, setMap] = useState<MapData | null>(null);
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
   const [generatedMaps, setGeneratedMaps] = useState<GeneratedMap[]>([]);
-  const [savedManifest, setSavedManifest] = useState<TileManifest | null>(null);
+  const [savedMaps, setSavedMaps] = useState<SavedManifest[]>([]);
+  const [savedMapId, setSavedMapId] = useState<SavedMapId>(SAVED_MAPS[0].id);
   const [duration, setDuration] = useState(MAX_DURATION);
   const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({
     size: 512, dt: 0.01, duration: MAX_DURATION, model: POINT_MASSES,
@@ -220,10 +222,11 @@ export default function App() {
       if (snapshot.flip_criterion !== FLIP_CRITERION || !Array.isArray(snapshot.first_flip_s)) {
         throw new Error("The saved overview needs to be regenerated for the upright-crossing criterion.");
       }
-      const manifest = await readManifest(request.signal).catch(() => null);
+      const manifests = await Promise.all(SAVED_MAPS.map(({ id }) =>
+        readManifest(request.signal, id).catch(() => null)));
       if (request.signal.aborted) return;
       setMap(snapshot);
-      setSavedManifest(manifest);
+      setSavedMaps(manifests.filter(manifest => manifest !== null));
     }
     void init().catch((reason) => {
       if (!request.signal.aborted) setError(String(reason));
@@ -243,6 +246,7 @@ export default function App() {
     };
   }, [cancelPlayback]);
 
+  const savedManifest = savedMaps.find(({ dataset }) => dataset === savedMapId) ?? savedMaps[0];
   const saved = gpuMap ? null : savedManifest;
   const activeModel = gpuMap?.model ?? saved?.model ?? POINT_MASSES;
   const activeModelName = modelName(activeModel);
@@ -689,19 +693,20 @@ export default function App() {
 
   function playSingle(selection: Selection, demo = false) {
     const angles = selection.angles ?? anglesAt(selection.cell);
+    const model = demo ? UNIFORM_RODS : activeModel;
     const target = nativeWindow(selection.cell, demo ? size : viewSize);
     startAnimation(target, 1, async (signal, playbackSteps, palette) => {
       const { row, col } = selection.cell;
       const [trajectory, mapSamples] = await Promise.all([
         gpuMap && !selection.angles
-          ? simulateGpuTrajectory(size, row, col, dt, playbackSteps, signal, activeModel)
-          : simulateTrajectory(initialState(angles), dt, playbackSteps, signal, precision, activeModel),
+          ? simulateGpuTrajectory(size, row, col, dt, playbackSteps, signal, model)
+          : simulateTrajectory(initialState(angles), dt, playbackSteps, signal, precision, model),
         selection.angles ? undefined : selectedSamples([selection.cell], signal),
       ]);
       return {
-        kind: "single", angles, trajectory, model: activeModel,
+        kind: "single", angles, trajectory, model,
         flipColor: flipColor(palette, mapSamples?.[0] ?? trajectory.firstFlipSample),
-        autoPlay: demo, trail: demo ? { seconds: 4, opacity: 0.72 } : undefined,
+        autoPlay: demo, trail: demo ? { seconds: 6, opacity: 0.85 } : undefined,
       };
     });
     setCell(selection.cell);
@@ -745,8 +750,7 @@ export default function App() {
 
   function watchDemo() {
     if (page === "single") {
-      const angles: [number, number] = [120 * Math.PI / 180, 50 * Math.PI / 180];
-      playSingle({ cell: cellAtAngles(angles), angles }, true);
+      playSingle({ cell: cellAtAngles(HEART_ANGLES), angles: HEART_ANGLES }, true);
       return;
     }
     const point = cellAtAngles([101.05 * Math.PI / 180, 115.11 * Math.PI / 180]);
@@ -1019,13 +1023,23 @@ export default function App() {
         </a>}
       </header>
       <div className="map-workspace">
-        {page === "map" ? <MapMenus savedMaps={[{
-          id: "saved-8k",
-          title: "8K · " + modelName(savedManifest?.model ?? POINT_MASSES),
-          details: "Δt " + (savedManifest?.dt_s ?? 0.01) + " s",
-          active: Boolean(saved),
-          select: savedManifest ? () => showMap(null) : undefined,
-        }]}
+        {page === "map" ? <MapMenus savedMaps={SAVED_MAPS.map(({ id, name }) => {
+          const manifest = savedMaps.find(({ dataset }) => dataset === id);
+          return {
+            id,
+            title: "8K · " + name,
+            details: "Δt " + (manifest?.dt_s ?? 0.01) + " s",
+            active: saved?.dataset === id,
+            select: manifest ? () => {
+              if (savedManifest?.dataset !== id) {
+                setLoadedRows(0);
+                setSavedError("");
+              }
+              setSavedMapId(id);
+              showMap(null);
+            } : undefined,
+          };
+        })}
           generatedMaps={generatedMaps.map(({ id, completedAt, map }) => ({
             id,
             title: `${modelName(map.model)} · ${map.size} × ${map.size}`,
@@ -1053,11 +1067,10 @@ export default function App() {
             </section>
             <section className="animation-demo" aria-labelledby="animation-demo-title">
               <h2 id="animation-demo-title">Demo</h2>
-              <p>{activeModelName !== "Point masses" ? (page === "single"
-                ? "Watch the active model move from preset starting angles."
-                : "Compare the active model from nearby starting angles.") : page === "single"
-                ? "The map zooms in, then the tip of the double pendulum traces two loops."
-                : "The map zooms in on a stability island, then shows how double pendulums move from slightly different starting angles."}</p>
+              <p>{page === "single" ? "Watch the tip of the uniform-rod pendulum trace a heart."
+                : activeModelName === "Point masses"
+                  ? "The map zooms in on a stability island, then shows how double pendulums move from slightly different starting angles."
+                  : "Compare the active model from nearby starting angles."}</p>
               <button type="button" className="watch-demo" onClick={watchDemo}
                 disabled={!canInspect || size < 2 || zooming || computing > 0}>Watch demo</button>
             </section>

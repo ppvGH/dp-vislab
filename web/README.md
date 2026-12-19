@@ -1,6 +1,7 @@
 # dp-vislab web demo
 
-The demo opens a saved first-flip map. Saved-map selections and exact starting
+The demo opens the saved **Uniform rods** first-flip map at 8,192 × 8,192.
+Saved-map selections and exact starting
 angles, including those in the Single demo, use the C++ simulator compiled to
 WebAssembly. Selections from a generated map use WebGPU.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
@@ -18,8 +19,8 @@ During the animated preview, cells are white while waiting for a flip. Each
 cell takes its time color when either arm crosses the upward vertical. Cells
 still waiting at the end turn gray. Map generation stops integrating each cell
 at its first flip. Open an animation page to replay trajectories through the
-full simulated interval. Choose the 8K map under **Select map → Saved maps**
-to switch back. **Stop** leaves the current preview visible. If the run stops
+full simulated interval. Use **Select map → Saved maps** to switch back to
+**Uniform rods** or **Point masses**. **Stop** leaves the current preview visible. If the run stops
 during native refinement, the completed preview remains available and native
 cell selection requires a completed map.
 
@@ -61,8 +62,9 @@ On **Time to first flip**, open **Animations** and choose a mode.
 Both modes have a **Demo** card below **How to play**. Select **Watch demo**
 to zoom, dim the map, and start playback automatically.
 
-- **Single** starts at θ₁ = 120° and θ₂ = 50°. The four-second white trail
-  shows both loops traced by the tip of the second arm in the opening seconds.
+- **Single** uses **Uniform rods** at θ₁ = 2.453 rad and θ₂ = −2.7727 rad.
+  The tip of the second rod traces a heart in the opening seconds. The
+  six-second trail keeps its outline visible after the tip moves on.
 - **Multiple** centers the selection on the stability island near
   θ₁ = 101.05° and θ₂ = 115.11°.
 
@@ -155,6 +157,7 @@ Both browser pages report `PASS` or `FAIL`.
 1. Open the map and check that **Simulation time** starts at 70 s.
 2. Open **Single pendulum animation** and use a map cell or enter two angles.
    Confirm the selection and check the white trail and the outlined first-flip color.
+   Use **Watch demo** and seek to around 3 s to inspect the heart.
 3. Open **Multiple pendulums animation**. The first click opens the
    212 × 212 native view. The second selects the 108 × 108 square. Check the
    140 × 140 playback view, the 676 evenly spaced pendulums, and the margin
@@ -226,17 +229,21 @@ Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
 grids, the saved JSON snapshot, and the native tiled map. **Native detail**
 magnifies the region further if the current view already shows each cell.
 
-The 8K **Point masses** entry under **Select map → Saved maps** opens the
-whole native grid with a 0.01 s step. A
-web worker loads the native tiles and paints each completed strip. Every
-cell contributes to the display through an area-weighted average of the
-colors under each screen pixel. The published compressed tile files occupy
-about 29 MB. Zooming and panning reuse the same
-data. **Native detail** zooms to one cell per display pixel around the
-selected point or the center. **Simulation time** recolors the same data.
+Both saved maps cover the full 8,192 × 8,192 grid with a 0.01 s step, 70 s
+of simulation, and float32 arithmetic. **Uniform rods** was generated
+locally with the WebGPU model and is loaded by default. Its compressed
+tiles occupy about 24 MB in `web/public/flip-tiles-uniform-rods`.
+**Point masses** was generated with CUDA and occupies about 29 MB in
+`web/public/flip-tiles-upright`.
 
-From a Python environment with dp-vislab built with CUDA, generate a
-70-second dataset from the repository root.
+A worker loads and paints the selected dataset in strips. Each cell
+contributes to the overview through an area-weighted average of the colors
+under each screen pixel. Zooming and panning reuse these samples.
+**Native detail** centers the view around the current point or the center.
+**Simulation time** recolors the same data.
+
+To regenerate the **Point masses** dataset, run the following command
+from the repository root in an environment with the CUDA-enabled package.
 
 ```console
 dp-vislab map --backend cuda --precision float32 --dt 0.01 --size 8192 --seconds 70 --tiles web/public/flip-tiles-upright
@@ -251,10 +258,10 @@ width stores the flip sample. The precision setting controls the RK4
 arithmetic. Click a cell and use **Zoom in** to center the view on it.
 Use **Zoom out** to return to a wider area.
 
-When deploying the high-resolution dataset, include the generated `web/public/flip-tiles-upright`
-directory in the commit. The website can use the small saved JSON snapshot
-if the tiled dataset is absent. Regenerate any dataset built using the
-full-revolution criterion before publishing it as an upright-crossing map.
+Include a saved dataset's manifest and tiles in its directory under
+`web/public` before deployment. The manifest records the rod parameters
+alongside the integration settings. The viewer can fall back to the small
+saved JSON snapshot when the tiled datasets are absent.
 
 ## Regenerate the saved map
 
@@ -282,7 +289,9 @@ gh run watch RUN_ID --exit-status
 ```
 
 Replace `RUN_ID` with the ID from the workflow run. The workflow builds the
-WebAssembly module and publishes `web/dist`. The saved tile dataset and JSON
+WebAssembly module and publishes `web/dist`. The saved tile datasets and JSON
 snapshot are part of that directory. Maps generated through the demo stay
-in the browser's memory. After the run succeeds, open the live demo and check
-the **Generate new map** menu and the 8K option.
+in the browser's memory. The workflow also measures C++ line coverage and
+publishes the README badge at `badges/cpp-coverage.svg`. After the run
+succeeds, open the live demo and check the default **Uniform rods** map
+and the Single heart demo.
