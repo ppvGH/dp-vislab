@@ -42,6 +42,7 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
 const MAX_DURATION = 70;
 const GENERATED_MAP_LIMIT = 3;
 const HEART_ANGLES: [number, number] = [2.453, -2.7727];
+const MULTIPLE_DEMO_DEGREES = [85.06, 141.61] as const;
 type AnimationPage = "map" | "single" | "multiple";
 type AngleUnit = "degrees" | "radians";
 type Selection = { cell: Cell; angles?: [number, number] };
@@ -753,7 +754,8 @@ export default function App() {
       playSingle({ cell: cellAtAngles(HEART_ANGLES), angles: HEART_ANGLES }, true);
       return;
     }
-    const point = cellAtAngles([101.05 * Math.PI / 180, 115.11 * Math.PI / 180]);
+    const [theta1, theta2] = MULTIPLE_DEMO_DEGREES;
+    const point = cellAtAngles([theta1 * Math.PI / 180, theta2 * Math.PI / 180]);
     playRegion(point, regionView(point), true);
   }
 
@@ -1068,9 +1070,7 @@ export default function App() {
             <section className="animation-demo" aria-labelledby="animation-demo-title">
               <h2 id="animation-demo-title">Demo</h2>
               <p>{page === "single" ? "Watch the tip of the uniform-rod pendulum trace a heart."
-                : activeModelName === "Point masses"
-                  ? "The map zooms in on a stability island, then shows how double pendulums move from slightly different starting angles."
-                  : "Compare the active model from nearby starting angles."}</p>
+                : <>Compare pendulums starting near θ₁ = {MULTIPLE_DEMO_DEGREES[0]}° and θ₂ = {MULTIPLE_DEMO_DEGREES[1]}°.</>}</p>
               <button type="button" className="watch-demo" onClick={watchDemo}
                 disabled={!canInspect || size < 2 || zooming || computing > 0}>Watch demo</button>
             </section>

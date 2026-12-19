@@ -65,8 +65,8 @@ to zoom, dim the map, and start playback automatically.
 - **Single** uses **Uniform rods** at θ₁ = 2.453 rad and θ₂ = −2.7727 rad.
   The tip of the second rod traces a heart in the opening seconds. The
   six-second trail keeps its outline visible after the tip moves on.
-- **Multiple** centers the selection on the stability island near
-  θ₁ = 101.05° and θ₂ = 115.11°.
+- **Multiple** centers the selection near θ₁ = 85.06° and θ₂ = 141.61°,
+  then animates nearby starting conditions with the active model.
 
 In both modes, the map dims over two seconds and remains visible beneath
 the animation. A pendulum starts white and takes its
