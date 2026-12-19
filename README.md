@@ -48,6 +48,7 @@ Display → Graphics**. See the [Windows GPU instructions](web/README.md#choose-
 
 ## Documentation
 
+- [User manual](docs/manual.md)
 - [Installation and examples](docs/quickstart.md)
 - [Physical model and first-flip definition](docs/model.md)
 - [Web demo, build, and deployment](web/README.md)
