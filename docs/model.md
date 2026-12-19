@@ -17,6 +17,34 @@ and pass the coefficients to `simulate`. RK4 solves the two coupled angular
 accelerations with the same model at each stage. The inertia matrix must
 be invertible for all angles, including when the rods are aligned.
 
+### Equations of motion
+
+Let subscripts 1 and 2 identify the rods and let `delta = theta1 - theta2`.
+The solver uses the coefficients below, with `g = 9.81 m/s²`.
+
+```text
+a  = J1 + M2 * l1²
+b  = J2
+c  = l1 * S2
+g1 = g * (S1 + M2 * l1)
+g2 = g * S2
+
+a * alpha1 + c * cos(delta) * alpha2 = -g1 * sin(theta1) - c * omega2² * sin(delta)
+c * cos(delta) * alpha1 + b * alpha2 = -g2 * sin(theta2) + c * omega1² * sin(delta)
+```
+
+The accelerations `alpha1` and `alpha2` are the time derivatives of the
+angular velocities. The determinant `a*b - c²*cos(delta)²` reaches its minimum
+when the rods lie on the same line. Model validation checks that minimum
+in the chosen precision before integration.
+
+### Where to configure the model
+
+The web demo exposes both presets and per-rod parameters in **Generate new
+map**. Each generated map carries the selected model into Single and Multiple
+playback. The Python API and the local CPU and CUDA CLI use the **Point masses**
+preset. Native C++ callers can pass explicit coefficients.
+[Web model controls and verification](../web/README.md#check-models-and-8k-generation)
 
 
 ## State and units
@@ -66,6 +94,6 @@ indices, `first_flip_s[j][i]` is the event time for `theta1_rad[i]` and
 `theta2_rad[j]`. Tiled exports store the same event as an integer sample
 index and use zero for cells without an event.
 
-Map generation stops at the recorded crossing. A selected pendulum
-continues to the time horizon, with an orange color from its first
-crossing onward.
+Map generation stops at the recorded crossing. A selected pendulum continues
+to the playback horizon. At the first flip the desktop viewer colors it
+orange, and the web demo applies the color corresponding to the flip time.

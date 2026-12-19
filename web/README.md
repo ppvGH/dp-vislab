@@ -5,25 +5,21 @@ angles, including those in the Single demo, use the C++ simulator compiled to
 WebAssembly. Selections from a generated map use WebGPU.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
 
-Open **Generate new map**, choose **Grid size**, **Time step (s)**, and
-**Simulation time**, then select **Estimate time**. For larger maps, the browser
-uses a coarse simulation to sample when cells stop at their first flip. It then
-times several short runs at the requested grid size with the amount of work
-expected at different points in the simulation. The result can vary with GPU
-load. Review the estimate and select
-**Start generation** when ready. The window shows progress and the estimated
+Open **Generate new map**, choose **Grid size**, **Time step (s)**,
+**Simulation time**, and **Model**, then select **Estimate time**. Review the
+estimate and select **Start generation** when ready. The window shows progress and the estimated
 time remaining, with **Pause**, **Resume**, and **Stop** controls. It closes
 when the run completes. **Select map → Generated maps** lists the three most
 recent completed maps in the current page session, with their models.
 
-The whole grid advances on the same simulated clock. Cells
-are white while they are waiting for a flip. Each cell takes its time color
-when either arm crosses the upward vertical. Cells still waiting at
-the end turn gray. Map generation stops integrating each cell at its first
-flip. Open one of the animation pages to replay trajectories through the
-full simulated interval. Choose the 8K map under **Select map → Saved maps** to switch back. **Stop**
-keeps the recorded flips visible and marks
-the remaining cells as pending. Start a new run to discard that map.
+During the animated preview, cells are white while waiting for a flip. Each
+cell takes its time color when either arm crosses the upward vertical. Cells
+still waiting at the end turn gray. Map generation stops integrating each cell
+at its first flip. Open an animation page to replay trajectories through the
+full simulated interval. Choose the 8K map under **Select map → Saved maps**
+to switch back. **Stop** leaves the current preview visible. If the run stops
+during native refinement, the completed preview remains available and native
+cell selection requires a completed map.
 
 WebGPU uses the same fixed-step RK4 model and flip definition as the saved
 map. The shader and live trajectories use float32. [WGSL floating-point
@@ -127,29 +123,27 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
 
 ### Test WebGPU
 
+Build the WebAssembly module before running the browser suites. With the
+Emscripten SDK active, run `npm --prefix web run build:wasm` from the repository root.
+
 Use a WebGPU-capable browser to check progressive map generation, known first
 flips, agreement between single and batched trajectories, and the final frame
-at each time-step preset. The test also covers tile decoding, area-weighted
-rendering, even spacing within the padded selection, and zoom and pan bounds.
-It can run before the WebAssembly build.
+at each time-step preset. The suite compares repeated time estimates to an
+actual run and checks that 8K preview samples match the native cells from
+striped generation. It also checks saved tiles and compares the flip time and
+short trajectories for parameterized models across WebGPU and WebAssembly.
 [Open the WebGPU integration test](http://127.0.0.1:5173/dp-vislab/tests/webgpu.html)
 
 ### Test WebAssembly and playback
-
-With the Emscripten SDK active, build the local module.
-
-```console
-npm --prefix web run build:wasm
-```
 
 The animation test runs in a browser with WebAssembly and Web Workers. It
 compares worker playback with single trajectories in float32 and float64,
 including the final frame when integration ends between regular playback frames.
 It also checks cancellation, the two-second fade, the Enter gate, pausing,
-seeking, restarting, and the switch from white to the first-flip color.
-It selects **Watch demo** in both modes and checks that playback starts
-automatically only after the fade.
-Both test pages report `PASS` or `FAIL`.
+seeking, restart, the first-flip color change, radian entry, and demo autoplay.
+With WebGPU available, it also checks model validation, selection among the
+three most recent generated maps, and manual playback with the active model.
+Both browser pages report `PASS` or `FAIL`.
 [Open the animation integration test](http://127.0.0.1:5173/dp-vislab/tests/animation.html)
 
 ### Check the full animation flows
@@ -167,6 +161,26 @@ Both test pages report `PASS` or `FAIL`.
 5. In both modes, select **Watch demo**. Check that the view zooms to the
    preset and playback starts after the fade. Use **Choose another pendulum**
    or **Choose another region** to return to manual selection.
+
+### Check models and 8K generation
+
+1. In **Generate new map**, choose **Uniform rods**, a 96 × 96 grid,
+   10 s of simulation, and a 0.01 s time step.
+2. Select **Customize**. Set rod 1 to a length of 1.5 m, a point mass of
+   1.2 kg, and a position of 50% from its pivot. Set rod 2 to a length
+   of 0.75 m. Keep both uniform rod masses at 1 kg.
+3. Use **Estimate time** and **Start generation**. After completion, open
+   **Info → Model** and check for **Custom** and the 50% point mass position.
+   Switch to the saved **Point masses** map and reopen the custom map under
+   **Select map → Generated maps**. The physical parameters should follow
+   the active map.
+4. In **Single pendulum animation**, select **Radians** and enter
+   `1.5707963267948966` and `-0.7853981633974483`. **Use angles** should show
+   90.00° and −45.00° in the confirmation. Playback uses the active model.
+5. To check the large-grid path, repeat generation at 8,192 × 8,192 with
+   the same model, step, and duration. Wait for **Computing native detail…**
+   to finish, then check **Info → Current map** for the grid size and use
+   **Native detail** to zoom to the computed cells.
 
 ## Generate and explore the saved high-resolution map
 
@@ -188,10 +202,21 @@ and 8,192 cells per side for live generation. If the grid exceeds the
 GPU buffer budget, the browser first animates a preview sampled at native cell
 coordinates. It then computes every native cell in horizontal stripes. The
 progress bar includes this refinement, and native selection is available when
-it finishes. Timing for these grids extrapolates from a smaller WebGPU
-benchmark. A generated 8K map uses 128 MiB of browser memory, or 256 MiB
-when the horizon exceeds 65,535 integration steps. Generated maps are held
-in the browser for the current page session.
+it finishes.
+
+The browser can time small runs directly. For larger runs, it samples the
+chosen model through the requested horizon on a coarse grid and uses repeated
+GPU timings for different stages. This accounts for cells that stop after
+their first flip. For grids computed in stripes, it extrapolates from a
+smaller grid that fits in GPU memory. GPU load and browser scheduling can
+affect the result.
+
+A single native 8K sample buffer uses 128 MiB of browser memory when flip
+indices fit in 16 bits. A 70 s run at 0.01 s still uses 128 MiB. A 70 s
+run at 0.001 s uses 256 MiB for 32-bit indices. Up to three completed
+maps remain in memory during the page session. WebGPU also uses temporary
+buffers for the preview and the stripe currently being computed.
+
 Select a cell and use **Zoom in** to center on it. Use **Zoom out** or
 **Reset zoom** to return to a wider view. The same controls work on small
 grids, the saved JSON snapshot, and the native tiled map. **Native detail**
@@ -201,8 +226,8 @@ The 8K **Point masses** entry under **Select map → Saved maps** opens the
 whole native grid with a 0.01 s step. A
 web worker loads the native tiles and paints each completed strip. Every
 cell contributes to the display through an area-weighted average of the
-colors under each screen pixel. The first load transfers about 20 MB of
-compressed tiles for the published map. Zooming and panning reuse the same
+colors under each screen pixel. The published compressed tile files occupy
+about 29 MB. Zooming and panning reuse the same
 data. **Native detail** zooms to one cell per display pixel around the
 selected point or the center. **Simulation time** recolors the same data.
 
@@ -242,5 +267,18 @@ Commit the updated JSON when publishing a new saved map.
 ## Deploy to GitHub Pages
 
 In the repository's **Actions** tab, open **Deploy web demo**, select **Run
-workflow**, and choose `main`. The workflow builds the WebAssembly module and
-the site, then publishes `web/dist` to GitHub Pages.
+workflow**, and choose `main` after pushing the revision you want to publish.
+From an authenticated GitHub CLI in the repository, you can start and monitor
+the same workflow.
+
+```console
+gh workflow run pages.yml --ref main
+gh run list --workflow pages.yml --branch main --event workflow_dispatch --limit 1
+gh run watch RUN_ID --exit-status
+```
+
+Replace `RUN_ID` with the ID from the workflow run. The workflow builds the
+WebAssembly module and publishes `web/dist`. The saved tile dataset and JSON
+snapshot are part of that directory. Maps generated through the demo stay
+in the browser's memory. After the run succeeds, open the live demo and check
+the **Generate new map** menu and the 8K option.

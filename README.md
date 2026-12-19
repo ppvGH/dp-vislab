@@ -28,10 +28,14 @@ clock. Select **Watch demo** in either mode to see a preset after the animated
 zoom and fade. Both modes offer pause, restart, and seeking.
 [Live demo](https://ppvgh.github.io/dp-vislab/)
 
-Saved-map playback uses the C++ simulator compiled to WebAssembly. To compute
-a new float32 map, open **Select map → Generate**, choose the settings,
-select **Estimate time**, then select **Start generation** when ready. The
-dialog shows the graphics adapter chosen by the browser.
+Saved-map playback uses the C++ simulator compiled to WebAssembly. Open
+**Generate new map** to compute a float32 map with WebGPU at up to
+8,192 × 8,192 cells. Choose **Point masses**, **Uniform rods**, or configure
+your own rods with **Customize**. Select **Estimate time** and then **Start
+generation**. **Select map → Generated maps** keeps the three most recent
+completed maps and their models for the current page session.
+
+The generation dialog shows the graphics adapter chosen by the browser.
 On Windows, if that is the integrated GPU and you want to use the dedicated
 one, set your browser to **High performance** in **Settings → System →
 Display → Graphics**. See the [Windows GPU instructions](web/README.md#choose-a-gpu-on-windows).
@@ -41,4 +45,5 @@ Display → Graphics**. See the [Windows GPU instructions](web/README.md#choose-
 - [Installation and examples](docs/quickstart.md)
 - [Physical model and first-flip definition](docs/model.md)
 - [Web demo, build, and deployment](web/README.md)
+- [Native C++ tests](docs/quickstart.md#run-the-native-c-tests)
 - [Browser tests](web/README.md#test-the-web-demo)

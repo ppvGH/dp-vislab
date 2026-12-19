@@ -132,3 +132,20 @@ python -m unittest discover -s tests -p test_api.py -v
 The first-flip regression checks three initial conditions on the default
 96 × 96 grid. It verifies that a flip is detected for each condition
 and that its reported time is within one integration step of the expected time.
+
+## Run the native C++ tests
+
+From the repository root, configure the C++ test target with a C++17 compiler
+and CMake 3.20 or newer. This build requires the native toolchain only.
+
+```console
+cmake -S . -B build/native -DBUILD_PY=OFF -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/native --config Release --parallel
+ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
+```
+
+CTest checks the equilibrium state, the map's early stop at the first flip,
+and integration with parameterized rods. The **CI** workflow runs the native
+tests on Linux and uploads the GCC coverage report as the `cpp-coverage` artifact.
+The [browser tests](../web/README.md#test-the-web-demo) exercise WebGPU and
+WebAssembly separately.
