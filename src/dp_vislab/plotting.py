@@ -8,6 +8,7 @@ import numpy as np
 
 from ._core import _simulate_with_flip
 from .maps import DEFAULT_PRECISION, map_turn_times
+from .models import model_from_metadata
 
 
 def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
@@ -26,6 +27,10 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
         times = np.full((theta2_grid.size, theta1_grid.size), np.nan)
     dt, steps = result["dt_s"], result["steps"]
     precision = result.get("precision", DEFAULT_PRECISION)
+    model = model_from_metadata(result)
+    lengths = np.array([rod.length for rod in model])
+    mass_rods = np.flatnonzero([rod.point_mass > 0 for rod in model])
+    mass_positions = np.array([model[arm].position for arm in mass_rods])
     time_digits = min(9, max(2, ceil(-log10(dt))))
     horizon = dt * steps
     no_turn_color = "#dfe4ec"
@@ -62,15 +67,17 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
         markeredgecolor="#ef4444", markeredgewidth=2, linestyle="none",
     )
 
+    extent = 1.1 * sum(lengths)
     pendulum_ax.set(
         title="Click a cell to animate its pendulum",
-        xlim=(-2.2, 2.2), ylim=(-2.2, 2.2), aspect="equal",
+        xlim=(-extent, extent), ylim=(-extent, extent), aspect="equal",
         xlabel="x (m)", ylabel="y (m)",
     )
     pendulum_ax.grid(alpha=0.25)
     before_flip = "#2563eb"
     after_flip = "#c2410c"
-    rods, = pendulum_ax.plot([], [], "o-", color=before_flip, linewidth=2)
+    rods, = pendulum_ax.plot([], [], "o-", color=before_flip, linewidth=2, markersize=3)
+    masses, = pendulum_ax.plot([], [], "o", color=before_flip, markersize=6)
     clock = pendulum_ax.text(0.03, 0.94, "", transform=pendulum_ax.transAxes)
     timer = fig.canvas.new_timer(interval=33)
     trajectory = None
@@ -80,7 +87,14 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
         sample_times, x, y, flip_sample = trajectory
         frame = np.searchsorted(sample_times, monotonic() - started_at, side="right") - 1
         rods.set_data(x[frame], y[frame])
-        rods.set_color(after_flip if 0 <= flip_sample <= frame else before_flip)
+        start_x, start_y = x[frame, mass_rods], y[frame, mass_rods]
+        masses.set_data(
+            start_x + mass_positions * (x[frame, mass_rods + 1] - start_x),
+            start_y + mass_positions * (y[frame, mass_rods + 1] - start_y),
+        )
+        color = after_flip if 0 <= flip_sample <= frame else before_flip
+        rods.set_color(color)
+        masses.set_color(color)
         clock.set_text(f"t = {sample_times[frame]:.{time_digits}f} s")
         fig.canvas.draw_idle()
         if frame == sample_times.size - 1:
@@ -106,12 +120,12 @@ def show_first_turn_map(result: dict, *, frames=None, on_complete=None) -> None:
 
         timer.stop()
         sample_times, states, flip_sample = _simulate_with_flip(
-            (theta1, theta2, omega1, omega2), dt, steps, precision=precision,
+            (theta1, theta2, omega1, omega2), dt, steps, precision=precision, model=model,
         )
         pivot = np.zeros(sample_times.size)
         angles = states[:, :2]
-        x = np.column_stack((pivot, np.sin(angles))).cumsum(axis=1)
-        y = np.column_stack((pivot, -np.cos(angles))).cumsum(axis=1)
+        x = np.column_stack((pivot, lengths * np.sin(angles))).cumsum(axis=1)
+        y = np.column_stack((pivot, -lengths * np.cos(angles))).cumsum(axis=1)
         trajectory = sample_times, x, y, flip_sample
 
         marker.set_data([theta1], [theta2])

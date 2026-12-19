@@ -93,6 +93,38 @@ The command writes `first-turn-map.json` in the current directory. Omit
 output path, or `--size`, `--dt`, and `--steps` to change the grid and
 simulation settings.
 
+### Choose a model
+
+Both CPU and CUDA support `--model point-masses` (the default),
+`--model uniform-rods`, and `--model custom`. To preview the uniform rods
+model, run the following command.
+
+```console
+dp-vislab map --model uniform-rods --show
+```
+
+With `--model custom`, pass `--rod1` and `--rod2` in the order **length in
+metres, uniform rod mass in kg, point mass in kg, point-mass position**.
+Position is a fraction of the rod length from its own pivot, with `0` at
+the pivot and `1` at the tip.
+
+```console
+dp-vislab map --model custom --rod1 1.5 0.25 1.2 0.5 --rod2 0.75 0.5 0.8 1 --show
+```
+
+From Python, set `model=UNIFORM_RODS` or pass a pair of `Rod` values to
+`simulate` or `dp_vislab.maps.first_turn_map`.
+
+```python
+from dp_vislab import Rod, simulate
+
+model = (Rod(length=1.5, rod_mass=0.25, point_mass=1.2, position=0.5),
+         Rod(length=0.75, rod_mass=0.5, point_mass=0.8))
+times, states = simulate((0.2, 0.0, 0.0, 0.0), dt=0.001, steps=100, model=model)
+```
+
+JSON files and tile manifests record the two rods. The local single-pendulum
+animation uses the selected model, including rod lengths and point-mass positions.
 
 ### Precision and time step
 
@@ -116,9 +148,22 @@ Use `--seconds 70` to set the simulated duration in seconds. The command
 rounds the duration to the nearest integration step. The CPU and CUDA
 backends report estimated remaining execution time while calculating.
 
-For the high-resolution web dataset, use `--tiles` to export compressed
-tiles instead of a JSON file. See the [web guide](../web/README.md#generate-and-explore-the-saved-high-resolution-map)
-for the CUDA command.
+### Export high-resolution maps
+
+Use `--tiles` to export a large square grid in a power-of-two size (256 or
+larger). Local generation can exceed the 8,192 × 8,192 limit for live
+WebGPU generation. This CUDA example writes 16,384 × 16,384 samples to a new
+directory. It runs without a Matplotlib window.
+
+```console
+dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 16384 --dt 0.01 --seconds 70 --tiles build/flip-tiles-16k
+```
+
+The exporter computes row batches and compresses one tile at a time. At 16K,
+allow 512 MiB of temporary disk space for up to 65,535 integration steps or
+1 GiB for longer runs, plus the compressed output. A 70 s run at a 0.01 s
+step uses 7,000 integration steps. At 0.001 s it uses 70,000 steps. The first-flip
+time and the model affect how long generation takes.
 
 ## Run the Python tests
 

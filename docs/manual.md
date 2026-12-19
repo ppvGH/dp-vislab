@@ -63,13 +63,18 @@ to the current directory. For a single trajectory from Python, pass the
 two initial angles in radians and the two angular velocities in rad/s.
 
 ```python
-from dp_vislab import simulate
+from dp_vislab import UNIFORM_RODS, simulate
 
-times, states = simulate((0.2, 0.0, 0.0, 0.0), dt=0.001, steps=100)
+times, states = simulate((0.2, 0.0, 0.0, 0.0), dt=0.001, steps=100, model=UNIFORM_RODS)
 ```
 
-The local Python interface uses the point-mass model. The
-[physical model guide](model.md)
-describes the angle convention and flip criterion. The
-[web guide](../web/README.md)
-covers browser tests, the build, and deployment.
+The default model uses point masses at the tips. Use `--model uniform-rods`
+to generate a map of uniform rods, or
+`--model custom` with `--rod1` and `--rod2` for a custom pair. Local CPU and
+CUDA generation support all three models. For grids larger than 8K, use
+the tiled export from the command line.
+[Local model settings](quickstart.md#choose-a-model) · [High-resolution export](quickstart.md#export-high-resolution-maps)
+
+The physical model guide describes the angle convention and flip criterion.
+The web guide covers browser tests, the build, and deployment.
+[Physical model](model.md) · [Web guide](../web/README.md)

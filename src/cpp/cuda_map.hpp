@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include "pendulum/simulation.hpp"
 
 namespace pendulum {
 
@@ -11,7 +12,7 @@ class CudaMap {
 public:
     using Scalar = Real;
 
-    CudaMap(int size, int first_row, int rows, Real dt);
+    CudaMap(int size, int first_row, int rows, Real dt, const Coefficients<Real>& model);
     ~CudaMap();
 
     CudaMap(const CudaMap&) = delete;
@@ -24,6 +25,7 @@ private:
     int size_;
     int first_row_;
     Real dt_;
+    Coefficients<Real> model_;
     std::size_t count_;
     MapState<Real>* states_ = nullptr;
     int* samples_ = nullptr;

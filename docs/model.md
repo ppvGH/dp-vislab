@@ -42,9 +42,10 @@ in the chosen precision before integration.
 
 The web demo exposes both presets and per-rod parameters in **Generate new
 map**. Each generated map carries the selected model into Single and Multiple
-playback. The Python API and the local CPU and CUDA CLI use the **Point masses**
-preset. Native C++ callers can pass explicit coefficients.
-[Web model controls and verification](../web/README.md#check-models-and-8k-generation)
+playback. Locally, use `--model` for CPU or CUDA maps, or pass `model=` to
+the Python simulation or map API. **Point masses** is the default. Native
+C++ callers can pass explicit coefficients.
+[Local model controls](quickstart.md#choose-a-model) · [Web model controls](../web/README.md#check-models-and-8k-generation)
 
 
 ## State and units

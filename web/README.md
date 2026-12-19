@@ -247,12 +247,19 @@ under each screen pixel. Zooming and panning reuse these samples.
 **Native detail** centers the view around the current point or the center.
 **Simulation time** recolors the same data.
 
-To regenerate the **Point masses** dataset, run the following command
-from the repository root in an environment with the CUDA-enabled package.
+To regenerate either saved dataset, run its command from the repository
+root in an environment with the CUDA-enabled Python package.
 
 ```console
-dp-vislab map --backend cuda --precision float32 --dt 0.01 --size 8192 --seconds 70 --tiles web/public/flip-tiles-upright
+dp-vislab map --backend cuda --model point-masses --precision float32 --dt 0.01 --size 8192 --seconds 70 --tiles build/flip-tiles-upright
+dp-vislab map --backend cuda --model uniform-rods --precision float32 --dt 0.01 --size 8192 --seconds 70 --tiles build/flip-tiles-uniform-rods
 ```
+
+The local Python package supports these presets and custom rods on CPU and
+CUDA. Its tiled export can generate larger grids, including 16,384 × 16,384,
+in a local directory. Live WebGPU generation in the demo goes up to
+8,192 × 8,192. [Local model settings](../docs/quickstart.md#choose-a-model) ·
+[16K export](../docs/quickstart.md#export-high-resolution-maps)
 
 The exporter reports progress and estimated remaining time for either CPU
 or CUDA. Use a new destination directory. The manifest stores the step,
@@ -263,10 +270,10 @@ width stores the flip sample. The precision setting controls the RK4
 arithmetic. Click a cell and use **Zoom in** to center the view on it.
 Use **Zoom out** to return to a wider area.
 
-Include a saved dataset's manifest and tiles in its directory under
-`web/public` before deployment. The manifest records the rod parameters
-alongside the integration settings. The viewer can fall back to the small
-saved JSON snapshot when the tiled datasets are absent.
+Place the generated 8K manifest and tiles in the corresponding dataset
+directory under `web/public` before deployment. The manifest records the rod
+parameters alongside the integration settings. The viewer can fall back to
+the small saved JSON snapshot when the tiled datasets are absent.
 
 ## Regenerate the saved map
 

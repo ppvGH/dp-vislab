@@ -4,25 +4,13 @@
 [![C++ line coverage](https://ppvgh.github.io/dp-vislab/badges/cpp-coverage.svg)](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml)
 [![GitHub Pages](https://github.com/ppvGH/dp-vislab/actions/workflows/pages.yml/badge.svg?branch=main)](https://ppvgh.github.io/dp-vislab/)
 
-dp-vislab is a Python package for simulating a double pendulum. Its C++ core
-uses a fixed-step fourth-order Runge–Kutta integrator. The package can simulate
-individual trajectories and map the time until either arm first crosses the
-upward vertical.
-
-## Run locally
-
-Install the package using the [quickstart](docs/quickstart.md). Then run the
-following command in your activated virtual environment.
-
-```console
-dp-vislab map --show
-```
-
-The command saves the map to `first-turn-map.json` and opens an interactive
-desktop window. Click a cell to animate the pendulum from the corresponding
-initial angles.
+dp-vislab maps the motion of a double pendulum in the browser and in Python.
+Each map cell records the time until either arm first crosses the upward
+vertical. The C++ core uses a fixed-step fourth-order Runge–Kutta integrator.
 
 ## Web demo
+
+**[Open the live demo](https://ppvgh.github.io/dp-vislab/)**
 
 The web demo opens the **Uniform rods** first-flip map at 8,192 × 8,192,
 with a 0.01 s time step and 70 s of simulation. The **Point masses** map
@@ -32,7 +20,6 @@ cell or enter initial angles in degrees or radians. Choose **Multiple pendulums
 animation** to sample a square region and replay up to 676 pendulums on one
 clock. In Single, **Watch demo** traces a heart from θ₁ = 2.453 rad and
 θ₂ = −2.7727 rad. Both modes offer pause, restart, and seeking.
-[Live demo](https://ppvgh.github.io/dp-vislab/)
 
 Saved-map playback uses the C++ simulator compiled to WebAssembly. Open
 **Generate new map** to compute a float32 map with WebGPU at up to
@@ -45,6 +32,30 @@ The generation dialog shows the graphics adapter chosen by the browser.
 On Windows, if that is the integrated GPU and you want to use the dedicated
 one, set your browser to **High performance** in **Settings → System →
 Display → Graphics**. See the [Windows GPU instructions](web/README.md#choose-a-gpu-on-windows).
+
+## Run locally
+
+Install the Python package and run the following command in your activated
+virtual environment. [Installation quickstart](docs/quickstart.md)
+
+```console
+dp-vislab map --model uniform-rods --show
+```
+
+The command saves `first-turn-map.json` and opens an interactive Matplotlib
+window. Click a cell to animate its pendulum with the map's physical model.
+The CLI and Python API support **Point masses**, **Uniform rods**, and
+custom rod lengths, masses, and point-mass positions. Use the Python API
+to compute a single trajectory or generate a map on CPU or CUDA.
+[Local models](docs/quickstart.md#choose-a-model)
+
+The CLI exports grids beyond the browser's 8K generation limit as
+compressed tiles. With a CUDA-enabled installation, the following command
+generates a 16K map locally. [High-resolution export](docs/quickstart.md#export-high-resolution-maps)
+
+```console
+dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 16384 --dt 0.01 --seconds 70 --tiles build/flip-tiles-16k
+```
 
 ## Documentation
 

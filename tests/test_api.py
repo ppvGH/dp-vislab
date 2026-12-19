@@ -9,10 +9,11 @@ from unittest.mock import patch
 
 import numpy as np
 
-from dp_vislab import simulate
+from dp_vislab import POINT_MASSES, UNIFORM_RODS, Rod, simulate
 from dp_vislab._core import _simulate_with_flip
 
-from dp_vislab.maps import first_turn_map, iter_row_samples, map_metadata
+from dp_vislab.maps import first_turn_map, iter_row_samples, iter_turn_frames, map_metadata
+from dp_vislab.models import model_from_metadata
 from dp_vislab.tiles import export_tiles
 
 
@@ -136,6 +137,44 @@ class FirstFlipMapTests(unittest.TestCase):
         self.assertFalse(np.array_equal(states[first_flip], states[-1]))
 
 
+class LocalModelTests(unittest.TestCase):
+    def test_presets_change_the_trajectory_and_preserve_the_default(self):
+        """The implicit model matches Point masses, while Uniform rods changes the motion."""
+        initial = (0.4, 0.1, 0.0, 0.0)
+        for precision in ("float32", "float64"):
+            with self.subTest(precision=precision):
+                _, default = simulate(initial, 0.01, 100, precision=precision)
+                _, points = simulate(initial, 0.01, 100, precision=precision, model=POINT_MASSES)
+                _, rods = simulate(initial, 0.01, 100, precision=precision, model=UNIFORM_RODS)
+                np.testing.assert_array_equal(default, points)
+                self.assertFalse(np.allclose(rods[-1], points[-1]))
+
+    def test_custom_map_matches_progressive_generation_and_playback(self):
+        """Keep the chosen model through metadata, both map paths, and single playback."""
+        model = (Rod(1.5, 0.25, 1.2, 0.5), Rod(0.75, 0.5, 0.8, 1))
+        result = first_turn_map(32, 0.01, 100, model=model)
+        self.assertEqual(model_from_metadata(result), model)
+        _, samples = list(iter_turn_frames(result))[-1]
+        points = first_turn_map(32, 0.01, 100)
+        self.assertNotEqual(result["first_flip_s"], points["first_flip_s"])
+
+        for row, col in ((31, 31), (0, 31), (16, 16)):
+            with self.subTest(row=row, col=col):
+                initial = (result["theta1_rad"][col], result["theta2_rad"][row], 0, 0)
+                times, _, flip = _simulate_with_flip(initial, 0.01, 100, model=model)
+                self.assertEqual(samples[row, col], flip)
+                expected_time = times[flip] if flip >= 0 else None
+                self.assertEqual(result["first_flip_s"][row][col], expected_time)
+
+    def test_rejects_degenerate_models(self):
+        """Reject rods whose aligned configuration has a singular inertia matrix."""
+        model = (Rod(), Rod(position=0))
+        with self.assertRaisesRegex(ValueError, "inertia matrix"):
+            simulate((0.2, 0, 0, 0), 0.01, 1, model=model)
+        with self.assertRaisesRegex(ValueError, "inertia matrix"):
+            first_turn_map(16, 0.01, 1, model=model)
+
+
 class CudaFlipMapTests(unittest.TestCase):
     def test_batched_export_matches_progressive_samples(self):
         """Keep exact first-flip samples after several device-only dispatches."""
@@ -163,6 +202,13 @@ class CudaFlipMapTests(unittest.TestCase):
                 np.testing.assert_array_equal(np.concatenate(rows), expected)
                 self.assertEqual(expected[88, 94], 31)
 
+                model = (Rod(1.5, 0.25, 1.2, 0.5), Rod(0.75, 0.5, 0.8, 1))
+                options = {"precision": precision, "model": model}
+                metadata = map_metadata(32, 0.01, 100, **options)
+                custom = np.concatenate([samples for _, samples in iter_row_samples(metadata, "cuda")])
+                _, cpu = list(iter_turn_frames(metadata))[-1]
+                np.testing.assert_array_equal(custom, cpu)
+
 
 class FirstFlipTileTests(unittest.TestCase):
     def test_tile_levels_preserve_sample_coordinates(self):
@@ -173,12 +219,13 @@ class FirstFlipTileTests(unittest.TestCase):
         with TemporaryDirectory() as work:
             output = Path(work) / "tiles"
             with patch("dp_vislab.tiles.iter_row_samples", return_value=[(0, samples)]):
-                export_tiles(512, 0.01, 7000, "cpu", output, lambda *_: None)
+                export_tiles(512, 0.01, 7000, "cpu", output, lambda *_: None, model=UNIFORM_RODS)
 
             manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
             self.assertEqual((manifest["size"], manifest["steps"]), (512, 7000))
             self.assertEqual((manifest["version"], manifest["flip_criterion"]), (3, "upright-crossing"))
             self.assertEqual((manifest["precision"], manifest["sample_bytes"]), ("float64", 2))
+            self.assertEqual(model_from_metadata(manifest), UNIFORM_RODS)
 
             def read_tile(level, row, col):
                 data = gzip.decompress((output / str(level) / f"{row}-{col}.bin.gz").read_bytes())

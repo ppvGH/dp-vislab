@@ -16,7 +16,7 @@ constexpr unsigned threads_per_block = 128;
 template <typename Real>
 __global__ void advance_map(MapState<Real>* states, int* samples, int size, int first_row,
                             Real spacing, Real dt, int from, int to,
-                            std::size_t count)
+                            std::size_t count, Coefficients<Real> model)
 {
     const std::size_t index = static_cast<std::size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (index >= count || (from != 0 && samples[index] != no_turn))
@@ -26,7 +26,7 @@ __global__ void advance_map(MapState<Real>* states, int* samples, int size, int 
         ? FlipMapCell<Real>::at(first_row + static_cast<int>(index / size),
                       static_cast<int>(index % size), spacing)
         : FlipMapCell<Real>{states[index]};
-    cell.advance(from, to, dt);
+    cell.advance(from, to, dt, model);
     if (cell.sample == no_turn)
         states[index] = cell.state;
     if (from == 0 || cell.sample != no_turn)
@@ -42,8 +42,8 @@ void check(cudaError_t status, const char* operation)
 } // namespace
 
 template <typename Real>
-CudaMap<Real>::CudaMap(int size, int first_row, int rows, Real dt)
-    : size_(size), first_row_(first_row), dt_(dt),
+CudaMap<Real>::CudaMap(int size, int first_row, int rows, Real dt, const Coefficients<Real>& model)
+    : size_(size), first_row_(first_row), dt_(dt), model_(model),
       count_(static_cast<std::size_t>(size) * rows)
 {
     if (count_ > std::numeric_limits<std::size_t>::max() / sizeof(*states_))
@@ -79,7 +79,7 @@ void CudaMap<Real>::advance_batched(int from, int to, int batch_size, int* outpu
     do {
         const int end = from + std::min(to - from, batch_size);
         advance_map<<<blocks, threads_per_block>>>(
-            states_, samples_, size_, first_row_, spacing, dt_, from, end, count_);
+            states_, samples_, size_, first_row_, spacing, dt_, from, end, count_, model_);
         check(cudaGetLastError(), "CUDA kernel launch");
         from = end;
     } while (from < to);
