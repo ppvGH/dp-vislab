@@ -1,0 +1,1 @@
+{"version": 3, "flip_criterion": "upright-crossing", "size": 8192, "tile_size": 256, "dt_s": 0.01, "steps": 7000, "precision": "float32", "sample_bytes": 2, "model": [{"l": 1, "mu": 1, "m": 0, "p": 1}, {"l": 1, "mu": 1, "m": 0, "p": 1}]}
