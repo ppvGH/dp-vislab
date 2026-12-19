@@ -190,7 +190,15 @@ ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
 ```
 
 CTest checks the equilibrium state, the map's early stop at the first flip,
-and integration with parameterized rods. The **CI** workflow runs the native
-tests on Linux and uploads the GCC coverage report as the `cpp-coverage` artifact.
+and integration with parameterized rods.
 The [browser tests](../web/README.md#test-the-web-demo) exercise WebGPU and
 WebAssembly separately.
+
+### View the C++ coverage report
+
+The README badge shows the percentage of C++ lines under `include/` executed
+by the native tests during the latest GitHub Pages deployment. The
+[CI workflow](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml)
+also runs the native tests on Linux with GCC coverage. To see the line-by-line
+results, download the `cpp-coverage` artifact from a CI run, extract it, and
+open `index.html`.

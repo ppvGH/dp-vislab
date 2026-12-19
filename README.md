@@ -71,7 +71,3 @@ dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 163
 - [Web demo, build, and deployment](web/README.md)
 - [Native C++ tests](docs/quickstart.md#run-the-native-c-tests)
 - [Browser tests](web/README.md#test-the-web-demo)
-
-The coverage badge reports C++ line coverage for `include/` from the last
-Pages deployment. CI publishes the detailed HTML report in the
-`cpp-coverage` artifact.
