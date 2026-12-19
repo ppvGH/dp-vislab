@@ -1025,31 +1025,39 @@ export default function App() {
         </a>}
       </header>
       <div className="map-workspace">
-        {page === "map" ? <MapMenus savedMaps={SAVED_MAPS.map(({ id, name }) => {
-          const manifest = savedMaps.find(({ dataset }) => dataset === id);
-          return {
-            id,
-            title: "8K · " + name,
-            details: "Δt " + (manifest?.dt_s ?? 0.01) + " s",
-            active: saved?.dataset === id,
-            select: manifest ? () => {
-              if (savedManifest?.dataset !== id) {
-                setLoadedRows(0);
-                setSavedError("");
-              }
-              setSavedMapId(id);
-              showMap(null);
-            } : undefined,
-          };
-        })}
-          generatedMaps={generatedMaps.map(({ id, completedAt, map }) => ({
-            id,
-            title: `${modelName(map.model)} · ${map.size} × ${map.size}`,
-            details: `Δt ${map.dt} s · ${Number((map.steps * map.dt).toPrecision(6))} s · ${new Date(completedAt).toLocaleTimeString()}`,
-            active: gpuMap === map,
-            select: () => showMap(map),
-          }))}
-          onGenerate={() => setGeneratorOpen(true)} info={info} />
+        {page === "map" ? <div className="map-navigation">
+          <MapMenus savedMaps={SAVED_MAPS.map(({ id, name }) => {
+            const manifest = savedMaps.find(({ dataset }) => dataset === id);
+            return {
+              id,
+              title: "8K · " + name,
+              details: "Δt " + (manifest?.dt_s ?? 0.01) + " s",
+              active: saved?.dataset === id,
+              select: manifest ? () => {
+                if (savedManifest?.dataset !== id) {
+                  setLoadedRows(0);
+                  setSavedError("");
+                }
+                setSavedMapId(id);
+                showMap(null);
+              } : undefined,
+            };
+          })}
+            generatedMaps={generatedMaps.map(({ id, completedAt, map }) => ({
+              id,
+              title: `${modelName(map.model)} · ${map.size} × ${map.size}`,
+              details: `Δt ${map.dt} s · ${Number((map.steps * map.dt).toPrecision(6))} s · ${new Date(completedAt).toLocaleTimeString()}`,
+              active: gpuMap === map,
+              select: () => showMap(map),
+            }))}
+            onGenerate={() => setGeneratorOpen(true)} info={info} />
+          <section id="map-instructions" className="map-instructions" aria-labelledby="map-instructions-title">
+            <h2 id="map-instructions-title">Explore the map</h2>
+            <p>Scroll to zoom. When zoomed in, right-drag to pan or use the controls on the right.</p>
+            <p>Use <strong>Generate new map</strong> to run a simulation, <strong>Animations</strong> to watch
+              pendulums, and <strong>Info</strong> to see the current map and model settings.</p>
+          </section>
+        </div>
           : <div className="map-animation-settings">
             {page === "single" && !comparison && !computing && !zooming && <form className="angle-entry" onSubmit={chooseAngles}>
               <select aria-label="Angle unit" value={angleUnit}
@@ -1105,7 +1113,7 @@ export default function App() {
               <button type="button" aria-pressed={nativeResolution} disabled={!canInspect || viewSize <= MIN_WINDOW}
                 onClick={() => nativeDetail()}>Native detail</button>
             </div>
-            <p id={page === "map" ? "map-instructions" : undefined} className="map-hint">Scroll to zoom. Right-drag to pan.</p>
+            {page !== "map" && <p className="map-hint">Scroll to zoom. Right-drag to pan.</p>}
           </div>}
           {(comparison || computing > 0 || zooming) && <div className="map-playback">
             {comparison && mapFrame && <PendulumComparison key={comparison.id}

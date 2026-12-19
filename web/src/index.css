@@ -65,7 +65,6 @@ p { margin: 10px 0; }
   display: grid;
   justify-items: start;
   gap: 6px;
-  grid-column: 1;
 }
 .map-menu { position: relative; }
 .map-menu-toggle {
@@ -150,9 +149,9 @@ p { margin: 10px 0; }
 .map-info p { margin: 8px 0 0; }
 #map-panel-info { max-height: 72dvh; overflow-y: auto; }
 .map-model-rod h3 { margin: 8px 0 4px; font-size: 0.85rem; }
-.map-animation-settings { grid-column: 1; width: min(100%, 12rem); }
+.map-navigation, .map-animation-settings { grid-column: 1; width: min(100%, 12rem); }
 .angle-entry { margin-top: 10px; }
-.animation-instructions, .animation-demo {
+.map-instructions, .animation-instructions, .animation-demo {
   margin-top: 14px;
   padding: 12px;
   border: 1px solid var(--line);
@@ -162,8 +161,9 @@ p { margin: 10px 0; }
   font-size: 0.85rem;
   line-height: 1.45;
 }
-:is(.animation-instructions, .animation-demo) h2 { margin: 0 0 7px; color: #e8f4ef; font-size: 0.9rem; }
-:is(.animation-instructions, .animation-demo) p { margin: 0; }
+:is(.map-instructions, .animation-instructions, .animation-demo) h2 { margin: 0 0 7px; color: #e8f4ef; font-size: 0.9rem; }
+:is(.map-instructions, .animation-instructions, .animation-demo) p { margin: 0; }
+.map-instructions p + p { margin-top: 8px; }
 .animation-instructions kbd { color: var(--primary); }
 .watch-demo { margin-top: 10px; }
 .map-sidebar {
@@ -459,7 +459,7 @@ canvas { display: block; width: 100%; height: auto; background: #fff; }
   .map-page { padding: 16px 12px 22px; }
   .map-workspace { display: flex; flex-direction: column; align-items: stretch; gap: 12px; }
   .map-content, .map-sidebar { width: min(100%, 40rem); align-self: center; }
-  .map-animation-settings { width: min(100%, 26rem); }
+  .map-navigation, .map-animation-settings { width: min(100%, 26rem); }
   .map-menus { position: relative; display: flex; flex-wrap: wrap; }
   .map-menu { position: static; }
   .map-menu-toggle { width: auto; gap: 8px; padding-inline: 9px; }
