@@ -156,7 +156,8 @@ color change, radian entry, and demo autoplay.
 With WebGPU available, it also checks model validation, selection among the
 three most recent generated maps, and manual playback with the active model.
 It checks that a run completes when the demo becomes hidden and stops
-receiving paint callbacks.
+receiving paint callbacks. It also checks the 120 s generation limit and
+the sidebar slider when switching maps with different horizons.
 Both browser pages report `PASS` or `FAIL`.
 [Open the animation integration test](http://127.0.0.1:5173/dp-vislab/tests/animation.html)
 
@@ -201,7 +202,8 @@ Both browser pages report `PASS` or `FAIL`.
 
 The **Simulation time** slider in **Generate new map** sets the integration horizon
 for a new WebGPU map. The sidebar slider filters the displayed map up to its
-available horizon. Both sliders run from 10 to 70 seconds. The time-step menu
+available horizon. New generation defaults to 70 seconds and accepts 10 to
+120 seconds. The sidebar slider runs up to the active map's horizon. The time-step menu
 offers 0.01 s (faster, default) and 0.001 s (more accurate) for the next live
 run. **Info → Current map** shows the stored simulation time, step, and precision.
 

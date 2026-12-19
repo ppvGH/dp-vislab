@@ -35,6 +35,9 @@ Browser generation uses WebGPU. Keep the demo tab open during a run. Under
 results for the current page session. **Stop** saves the current partial map
 there so you can reopen it later in the session.
 
+New maps default to 70 s and can run for up to 120 s. The sidebar's
+**Simulation time** slider runs up to the horizon of the active map.
+
 ## Animate pendulums
 
 - **Single pendulum animation** lets you select a map cell or enter two

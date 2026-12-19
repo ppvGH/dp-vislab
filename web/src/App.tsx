@@ -17,7 +17,7 @@ import {
   estimateGpuMapSeconds, generateGpuMap, gpuSupport, previewSize, simulateGpuRegion, simulateGpuTrajectory, WEBGPU_PRECISION,
   type GpuMapFrame, type GpuSupport,
 } from "./webgpu";
-import { FLIP_CRITERION, readCellSamples, readManifest, SAVED_MAPS, type SavedManifest, type SavedMapId } from "./saved-tiles";
+import { FLIP_CRITERION, readCellSamples, readManifest, SAVED_MAPS, type SavedManifest, type SavedMapId, type TileManifest } from "./saved-tiles";
 import type { SavedMapEvent, SavedMapRequest } from "./saved-raster";
 
 type MapData = {
@@ -39,7 +39,8 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
   return response.json();
 }
 
-const MAX_DURATION = 70;
+const DEFAULT_DURATION = 70;
+const MAX_GENERATION_DURATION = 120;
 const GENERATED_MAP_LIMIT = 3;
 const HEART_ANGLES: [number, number] = [2.453, -2.7727];
 const MULTIPLE_DEMO_DEGREES = [85.06, 141.61] as const;
@@ -165,9 +166,9 @@ export default function App() {
   const [generatedMaps, setGeneratedMaps] = useState<GeneratedMap[]>([]);
   const [savedMaps, setSavedMaps] = useState<SavedManifest[]>([]);
   const [savedMapId, setSavedMapId] = useState<SavedMapId>(SAVED_MAPS[0].id);
-  const [duration, setDuration] = useState(MAX_DURATION);
+  const [duration, setDuration] = useState(DEFAULT_DURATION);
   const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({
-    size: 512, dt: 0.01, duration: MAX_DURATION, model: POINT_MASSES,
+    size: 512, dt: 0.01, duration: DEFAULT_DURATION, model: POINT_MASSES,
   });
   const [estimate, setEstimate] = useState<GenerationEstimate>(null);
   const [generationError, setGenerationError] = useState("");
@@ -229,6 +230,8 @@ export default function App() {
       if (request.signal.aborted) return;
       setMap(snapshot);
       setSavedMaps(manifests.filter(manifest => manifest !== null));
+      const initial = manifests.find(manifest => manifest !== null) ?? snapshot;
+      setDuration(initial.steps * initial.dt_s);
     }
     void init().catch((reason) => {
       if (!request.signal.aborted) setError(String(reason));
@@ -261,6 +264,7 @@ export default function App() {
   const precision = gpuMap ? WEBGPU_PRECISION : savedPrecision;
   const timeDigits = Math.min(9, Math.max(2, Math.ceil(-Math.log10(dt))));
   const availableSteps = gpuMap?.steps ?? saved?.steps ?? map?.steps ?? 0;
+  const durationLimit = availableSteps * dt;
   const steps = Math.min(availableSteps, Math.round(duration / dt));
   const size = gpuMap?.size ?? saved?.size ?? map?.theta1_rad.length ?? 0;
   const view = zoomFrame ?? window ?? { row: 0, col: 0, size };
@@ -459,11 +463,12 @@ export default function App() {
     setGenerationStatus("stopped");
   }
 
-  function showMap(generated: GpuMap | null) {
+  function showMap(generated: GpuMap | null, manifest: TileManifest | undefined = savedManifest) {
+    const tiled = manifest ?? map;
     cancelGeneration();
     setGenerationStatus(null);
     setGpuMap(generated);
-    setDuration(generated ? Number((generated.steps * generated.dt).toPrecision(6)) : MAX_DURATION);
+    setDuration(generated ? generated.steps * generated.dt : (tiled?.steps ?? 0) * (tiled?.dt_s ?? 0));
     setWindow(null);
     clearSelection();
   }
@@ -903,8 +908,8 @@ export default function App() {
   }
 
   function changeDuration(value: number) {
-    setDuration(value);
     const playbackSteps = Math.min(availableSteps, Math.round(value / dt));
+    setDuration(playbackSteps * dt);
     const job = animationJob.current;
     if (!job || playbackSteps === steps) return;
 
@@ -982,10 +987,10 @@ export default function App() {
 
   const durationControl = <label className="time-control">
     <span>Simulation time</span>
-    <input type="range" min="10" max={MAX_DURATION} step="1" value={duration} disabled={running || zooming}
-      aria-label="Simulation time (seconds)" aria-valuetext={duration + " s"}
+    <input type="range" min="0" max={durationLimit} step="any" value={Math.min(duration, durationLimit)} disabled={running || zooming}
+      aria-label="Simulation time (seconds)" aria-valuetext={horizon + " s"}
       onChange={(event) => changeDuration(Number(event.target.value))} />
-    <output>{duration} s</output>
+    <output>{horizon} s</output>
   </label>;
 
   const info = <div className="map-info">
@@ -1022,9 +1027,6 @@ export default function App() {
         {m > 0 && <><dt>Position from pivot</dt><dd>{positionPercent(p)}%</dd></>}
       </dl>
     </div>)}
-    {gpuMap && Math.round(duration / dt) > availableSteps && <p className="map-hint">
-      Generate a new map for a longer simulated interval.
-    </p>}
   </div>;
 
   return (
@@ -1057,7 +1059,7 @@ export default function App() {
                   setSavedError("");
                 }
                 setSavedMapId(id);
-                showMap(null);
+                showMap(null, manifest);
               } : undefined,
             };
           })}
@@ -1149,7 +1151,7 @@ export default function App() {
           {error && <p className="map-status" role="alert">{error}</p>}
         </aside>
       </div>
-      {generatorOpen && <GenerateMapDialog config={generationConfig} maxDuration={MAX_DURATION}
+      {generatorOpen && <GenerateMapDialog config={generationConfig} maxDuration={MAX_GENERATION_DURATION}
         gpuName={gpuName} gpuLimit={gpu?.gridLimit} estimate={estimate}
         error={generationError} onConfigChange={changeGenerationConfig} onEstimate={estimateMap}
         onStart={generateMap}

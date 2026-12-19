@@ -344,6 +344,8 @@ async function checkMapModels() {
 
   try {
     await until(() => button("Select map"), "The model test could not open the map");
+    const mapDuration = () => host.querySelector<HTMLInputElement>(".map-duration input");
+    check(mapDuration()?.max === "70" && mapDuration()?.value === "70", "The saved map must open at its 70 s horizon");
     const entries = Array.from(host.querySelectorAll(".map-menu-toggle"), element => element.textContent);
     check(entries.join("|") === "Select map|Generate new map|Animations|Info", "The left menu has the wrong entries or order");
     click("Select map");
@@ -358,6 +360,8 @@ async function checkMapModels() {
 
     click("Generate new map");
     await until(() => host.querySelector("#model-preset"), "The model controls did not open");
+    const generationDuration = host.querySelector<HTMLInputElement>(".generate-dialog input[type=range]");
+    check(generationDuration?.max === "120" && generationDuration.value === "70", "Generation must offer 120 s and default to 70 s");
     change("#generate-grid", "96");
     change(".generate-dialog input[type=range]", "10");
     change("#model-preset", "Uniform rods");
@@ -398,23 +402,27 @@ async function checkMapModels() {
     await checkInfo("96 × 96", "Custom", ["50%"], 10);
     await checkSingle(customTrack.firstFlipSample / 100);
 
-    for (const [model, duration] of [["Uniform rods", "11"], ["Point masses", "12"], ["Uniform rods", "13"]]) {
+    for (const [model, duration] of [["Uniform rods", "11"], ["Point masses", "12"], ["Uniform rods", "120"]]) {
       click("Generate new map");
       await until(() => host.querySelector("#model-preset"), "The generation dialog did not reopen");
       change("#model-preset", model);
       change(".generate-dialog input[type=range]", duration);
       await runGeneration();
+      check(mapDuration()?.max === duration && mapDuration()?.value === duration,
+        "The generated map slider did not reach its actual horizon");
     }
 
     click("Select map");
     const recent = generatedChoices();
-    check(recent.length === 3 && recent.every((choice, index) => choice.textContent?.includes(`· ${13 - index} s ·`)),
+    check(recent.length === 3 && recent.every((choice, index) => choice.textContent?.includes(`· ${[120, 12, 11][index]} s ·`)),
       "Select map did not keep the last three generated maps in reverse completion order");
     chooseMap(recent[2]);
     await checkInfo("96 × 96", "Uniform rods", [], 11);
+    check(mapDuration()?.max === "11", "The map slider did not follow the restored map");
     click("Select map");
     check(generatedChoices()[2].getAttribute("aria-current") === "true", "Select map did not mark the restored map as active");
     click("Generate new map");
+    change(".generate-dialog input[type=range]", "13");
     const stoppedFrame = await runGeneration(false, true);
     check(stoppedFrame, "The stopped map has no captured frame");
     click("Select map");
