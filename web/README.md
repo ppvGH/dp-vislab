@@ -287,7 +287,9 @@ dp-vislab map --output web/public/first-turn-map.json
 
 Commit the updated JSON when publishing a new saved map.
 
-## Deploy to GitHub Pages
+## Maintainer notes
+
+### Deploy to GitHub Pages
 
 In the repository's **Actions** tab, open **Deploy web demo**, select **Run
 workflow**, and choose `main` after pushing the revision you want to publish.
