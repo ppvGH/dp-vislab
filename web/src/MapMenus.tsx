@@ -12,11 +12,12 @@ type Props = {
   savedMaps: MapOption[];
   generatedMaps: MapOption[];
   onGenerate: () => void;
+  generating?: boolean;
   info: ReactNode;
 };
 type Menu = "select-map" | "animations" | "info";
 
-export function MapMenus({ savedMaps, generatedMaps, onGenerate, info }: Props) {
+export function MapMenus({ savedMaps, generatedMaps, onGenerate, generating, info }: Props) {
   const [open, setOpen] = useState<Menu | null>(null);
   const nav = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -106,7 +107,7 @@ export function MapMenus({ savedMaps, generatedMaps, onGenerate, info }: Props) 
     {items.map(item => {
       const { id, label } = item;
       if (id === "generate") {
-        return <button type="button" key={id} className="map-menu-toggle map-menu-action" aria-haspopup="dialog"
+        return <button type="button" key={id} className="map-menu-toggle map-menu-action" aria-haspopup="dialog" disabled={generating}
           onClick={(event) => {
             trigger.current = event.currentTarget;
             choose(onGenerate);

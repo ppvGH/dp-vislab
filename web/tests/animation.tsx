@@ -271,21 +271,41 @@ async function checkMapModels() {
     check(choice && !choice.disabled && !choice.closest("[hidden]"), "The map choice is unavailable");
     flushSync(() => choice.click());
   }
-  async function runGeneration(inBackground = false) {
+  function workspaceGeometry() {
+    return Array.from(host.querySelectorAll(".map-navigation, .map-content, .map-sidebar"), panel => {
+      const { x, y, width } = panel.getBoundingClientRect();
+      return [x, y, width].join(",");
+    }).join("|");
+  }
+  async function runGeneration(inBackground = false, stop = false) {
     await until(() => button("Estimate time")?.disabled === false, "The model could not be estimated");
     click("Estimate time");
     await until(() => button("Start generation")?.disabled === false, "The estimate did not finish");
     const originalFrame = globalThis.requestAnimationFrame;
     const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    const geometry = workspaceGeometry();
     try {
       // Hide the page while generation is waiting for its first paint.
       if (inBackground) globalThis.requestAnimationFrame = () => -1;
       click("Start generation");
+      check(!host.querySelector(".generate-dialog"), "The generation dialog remained open after starting");
+      check(host.querySelector(".map-header .generation-controls progress"), "Progress was missing from the header");
+      check(workspaceGeometry() === geometry, "Generation moved the map or the side panels");
+      if (stop) {
+        click("Pause");
+        check(button("Resume"), "The header did not expose Resume after pausing");
+        click("Resume");
+        check(button("Pause"), "The header did not expose Pause after resuming");
+        click("Stop");
+        check(!host.querySelector(".generation-controls") && button("Generate new map")?.disabled === false,
+          "Stopping did not remove the controls and restore generation");
+        return;
+      }
       if (inBackground) {
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
         document.dispatchEvent(new Event("visibilitychange"));
       }
-      await until(() => !host.querySelector(".generate-dialog"),
+      await until(() => !host.querySelector(".generation-controls"),
         inBackground ? "The map did not finish with the page hidden" : "The generated map did not finish", 15000);
     } finally {
       if (inBackground) {
@@ -382,6 +402,9 @@ async function checkMapModels() {
     await checkInfo("96 × 96", "Uniform rods", [], 11);
     click("Select map");
     check(generatedChoices()[2].getAttribute("aria-current") === "true", "Select map did not mark the restored map as active");
+    click("Generate new map");
+    await runGeneration(false, true);
+    check(generatedChoices().length === 3, "Stopping added an incomplete map to the recent list");
     return true;
   } finally {
     root.unmount();
@@ -400,7 +423,7 @@ try {
   const mapModels = await checkMapModels();
   output.dataset.result = "pass";
   output.textContent = "PASS: Info panel bounds, WebAssembly worker frames, first flips, cancellation, manual playback, radian entry, demo autoplay."
-    + (mapModels ? " Background generation, saved map, latest three generated maps, model details, and manual angles with the active model."
+    + (mapModels ? " Non-shifting generation controls, pause/resume/stop, background generation, saved and generated maps, and manual angles with the active model."
       : " Map switching test requires WebGPU.");
 } catch (error) {
   output.dataset.result = "fail";

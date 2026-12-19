@@ -8,9 +8,10 @@ WebAssembly. Selections from a generated map use WebGPU.
 
 Open **Generate new map**, choose **Grid size**, **Time step (s)**,
 **Simulation time**, and **Model**, then select **Estimate time**. Review the
-estimate and select **Start generation** when ready. The window shows progress and the estimated
-time remaining, with **Pause**, **Resume**, and **Stop** controls. It closes
-when the run completes. **Select map → Generated maps** lists the three most
+estimate and select **Start generation** when ready. The dialog closes so you
+can watch the map fill in. The progress bar and **Pause**, **Resume**, and
+**Stop** controls appear above the map during the run.
+**Select map → Generated maps** lists the three most
 recent completed maps in the current page session, with their models.
 You can switch tabs or minimize the browser while generation runs. Keep the
 demo tab open to retain the run and its result.

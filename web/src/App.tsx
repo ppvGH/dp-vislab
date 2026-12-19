@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { simulateTrajectory, type Precision, type State } from "./trajectory";
 import { AngleAxes, type AngleExtent, type DegreeRange } from "./AngleAxes";
 import { ConfirmPendulum } from "./ConfirmPendulum";
-import { GenerateMapDialog, type GenerationConfig, type GenerationEstimate, type GenerationStatus } from "./GenerateMapDialog";
+import { GenerateMapDialog, GenerationControls, type GenerationConfig, type GenerationEstimate, type GenerationStatus } from "./GenerateMapDialog";
 import { MapMenus } from "./MapMenus";
 import { PendulumComparison, type PendulumAnimation } from "./PendulumComparison";
 import { modelName, POINT_MASSES, positionPercent, UNIFORM_RODS, type PendulumModel } from "./pendulum-model";
@@ -506,6 +506,7 @@ export default function App() {
     generation.current = run;
     clearSelection();
     setGenerationError("");
+    setGeneratorOpen(false);
     setGenerationStatus("running");
     setWindow(null);
     setDuration(duration);
@@ -541,7 +542,6 @@ export default function App() {
         const entry = { id: ++mapId.current, completedAt: Date.now(), map: completedMap };
         setGeneratedMaps(previous => [entry, ...previous].slice(0, GENERATED_MAP_LIMIT));
         setGenerationStatus("completed");
-        setGeneratorOpen(false);
       }
     } catch (reason) {
       if (!signal.aborted) {
@@ -1019,6 +1019,11 @@ export default function App() {
       <header className="map-header">
         <p className="app-name">DP VisLab</p>
         <h1>{title}</h1>
+        {page === "map" && running && gpuMap && <GenerationControls
+          paused={generationStatus === "paused"}
+          fraction={gpuMap.frame.progress ?? gpuMap.frame.step / gpuMap.steps}
+          refining={gpuMap.frame.progress !== undefined && gpuMap.frame.step === gpuMap.steps && !gpuMap.frame.fullFirstFlips}
+          remaining={gpuMap.remaining} onPause={toggleGenerationPause} onStop={stopGeneration} />}
         {page !== "map" && <a className="back-link" href="#map">
           <span className="back-label">Back to Time to first flip</span>
           <span className="back-label-short">Back to map</span>
@@ -1050,12 +1055,13 @@ export default function App() {
               active: gpuMap === map,
               select: () => showMap(map),
             }))}
-            onGenerate={() => setGeneratorOpen(true)} info={info} />
+            onGenerate={() => setGeneratorOpen(true)} generating={running} info={info} />
           <section id="map-instructions" className="map-instructions" aria-labelledby="map-instructions-title">
             <h2 id="map-instructions-title">Explore the map</h2>
+            <p>Each point represents a double pendulum starting at angles θ₁ and θ₂. Its color shows when
+              either rod first crosses the upward vertical. Open <strong>Info</strong> for details about the physical model.</p>
             <p>Scroll to zoom. When zoomed in, right-drag to pan or use the controls on the right.</p>
-            <p>Use <strong>Generate new map</strong> to run a simulation, <strong>Animations</strong> to watch
-              pendulums, and <strong>Info</strong> to see the current map and model settings.</p>
+            <p>Use <strong>Generate new map</strong> to run a simulation or <strong>Animations</strong> to watch pendulums.</p>
           </section>
         </div>
           : <div className="map-animation-settings">
@@ -1123,7 +1129,6 @@ export default function App() {
               resetZoom();
             }}>{computing || zooming ? "Cancel" : page === "single" ? "Choose another pendulum" : "Choose another region"}</button>
           </div>}
-          {running && <button type="button" onClick={() => setGeneratorOpen(true)}>Generation controls</button>}
           {saved && savedError && <p className="map-status" role="alert">
             Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
           </p>}
@@ -1132,14 +1137,9 @@ export default function App() {
         </aside>
       </div>
       {generatorOpen && <GenerateMapDialog config={generationConfig} maxDuration={MAX_DURATION}
-        gpuName={gpuName} gpuLimit={gpu?.gridLimit} estimate={estimate} status={generationStatus}
-        progress={gpuMap && {
-          fraction: gpuMap.frame.progress ?? gpuMap.frame.step / gpuMap.steps,
-          refining: gpuMap.frame.progress !== undefined && gpuMap.frame.step === gpuMap.steps && !gpuMap.frame.fullFirstFlips,
-          remaining: gpuMap.remaining,
-        }}
+        gpuName={gpuName} gpuLimit={gpu?.gridLimit} estimate={estimate}
         error={generationError} onConfigChange={changeGenerationConfig} onEstimate={estimateMap}
-        onStart={generateMap} onPause={toggleGenerationPause} onStop={stopGeneration}
+        onStart={generateMap}
         onClose={() => setGeneratorOpen(false)} />}
       {candidate && <ConfirmPendulum angles={candidate.angles ?? anglesAt(candidate.cell)}
         onConfirm={() => playSingle(candidate)} onCancel={() => setCandidate(null)} />}

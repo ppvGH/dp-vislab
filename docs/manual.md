@@ -25,9 +25,10 @@ marks cells without a recorded flip by the displayed time.
    **0.01 s** time step, and **10 s** of simulation.
 2. Select **Point masses**, **Uniform rods**, or **Customize** to set the
    rod lengths, rod masses, point masses, and their positions along the rods.
-3. Select **Estimate time**, then **Start generation**. For an 8K run, the
-   preview appears first. Wait for **Computing native detail…** to finish
-   before selecting individual cells.
+3. Select **Estimate time**, then **Start generation**. The dialog closes
+   and the progress bar and **Pause**, **Resume**, and **Stop** controls
+   appear above the map. For an 8K run, the preview appears first. Wait for **Computing
+   native detail…** to finish before selecting individual cells.
 
 Browser generation uses WebGPU. Keep the demo tab open during a run. Under
 **Select map → Generated maps**, the browser keeps the three most recent
@@ -77,4 +78,4 @@ the tiled export from the command line.
 
 The physical model guide describes the angle convention and flip criterion.
 The web guide covers browser tests, the build, and deployment.
-[Physical model](model.md) · [Web guide](../web/README.md)
+[Physical model](model.md) · [Web guide](https://github.com/ppvGH/dp-vislab/blob/main/web/README.md)

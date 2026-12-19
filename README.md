@@ -5,8 +5,10 @@
 [![GitHub Pages](https://github.com/ppvGH/dp-vislab/actions/workflows/pages.yml/badge.svg?branch=main)](https://ppvgh.github.io/dp-vislab/)
 
 dp-vislab maps the motion of a double pendulum in the browser and in Python.
-Each map cell records the time until either arm first crosses the upward
-vertical. The C++ core uses a fixed-step fourth-order Runge–Kutta integrator.
+Each point represents a double pendulum starting at angles θ₁ and θ₂. Its
+color shows when either rod first crosses the upward vertical. Open **Info**
+in the demo for details about the physical model. The C++ core uses a
+fixed-step fourth-order Runge–Kutta integrator.
 
 ## Web demo
 
