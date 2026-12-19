@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 type MapOption = {
   id: string | number;
@@ -20,6 +20,35 @@ export function MapMenus({ savedMaps, generatedMaps, onGenerate, info }: Props) 
   const [open, setOpen] = useState<Menu | null>(null);
   const nav = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const infoPanel = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const panel = infoPanel.current;
+    if (open !== "info" || !panel) return;
+
+    const gutter = 12;
+    let offset = 0;
+    const fitInfoPanel = () => {
+      const { top, height } = panel.getBoundingClientRect();
+      const anchor = top - offset;
+      const bottomLimit = document.documentElement.clientHeight - height - gutter;
+      offset = Math.max(gutter, Math.min(anchor, bottomLimit)) - anchor;
+      panel.style.setProperty("--info-offset", `${offset}px`);
+    };
+
+    fitInfoPanel();
+    const resize = new ResizeObserver(fitInfoPanel);
+    resize.observe(panel);
+    if (nav.current) resize.observe(nav.current);
+    window.addEventListener("resize", fitInfoPanel);
+    window.addEventListener("scroll", fitInfoPanel, { passive: true });
+    return () => {
+      resize.disconnect();
+      window.removeEventListener("resize", fitInfoPanel);
+      window.removeEventListener("scroll", fitInfoPanel);
+      panel.style.removeProperty("--info-offset");
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -93,6 +122,7 @@ export function MapMenus({ savedMaps, generatedMaps, onGenerate, info }: Props) 
           {label}
         </button>
         <div className="map-menu-panel" id={`map-panel-${id}`} role="region"
+          ref={id === "info" ? infoPanel : undefined} tabIndex={id === "info" ? 0 : undefined}
           aria-labelledby={`map-menu-${id}`} hidden={open !== id}>
           {item.content}
         </div>

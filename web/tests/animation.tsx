@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import App from "../src/App";
+import { MapMenus } from "../src/MapMenus";
 import { PendulumComparison } from "../src/PendulumComparison";
 import { sampleRegion } from "../src/map-view";
 import { simulateWasmRegion } from "../src/pendulum-region";
@@ -58,6 +59,29 @@ async function until(condition: () => unknown, message: string, timeout = 5000) 
   while (!condition()) {
     check(performance.now() < deadline, message);
     await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 16));
+  }
+}
+
+function checkInfoPanel() {
+  const host = document.createElement("div");
+  host.style.cssText = "position: fixed; top: 20dvh; left: 16px; width: min(300px, 90vw)";
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    flushSync(() => root.render(<MapMenus savedMaps={[]} generatedMaps={[]} onGenerate={() => {}}
+      info={<div style={{ height: "100dvh" }}>Model details</div>} />));
+    const trigger = host.querySelector<HTMLButtonElement>("#map-menu-info");
+    const panel = host.querySelector<HTMLDivElement>("#map-panel-info");
+    check(trigger && panel, "The Info menu fixture did not mount");
+    flushSync(() => trigger.click());
+    const { top, bottom } = panel.getBoundingClientRect();
+    check(top >= 10 && bottom <= document.documentElement.clientHeight - 10,
+      "The open Info panel extends beyond the visible page");
+    panel.scrollTop = panel.scrollHeight;
+    check(panel.scrollTop > 0, "The long Info panel does not scroll internally");
+  } finally {
+    root.unmount();
+    host.remove();
   }
 }
 
@@ -368,13 +392,14 @@ async function checkMapModels() {
 const output = document.querySelector<HTMLElement>("#result");
 check(output, "Test result element is missing");
 try {
+  checkInfoPanel();
   await checkCancellation();
   await checkWorker("float32");
   await checkPlayer(await checkWorker("float64"));
   await checkDemos();
   const mapModels = await checkMapModels();
   output.dataset.result = "pass";
-  output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, manual playback, radian entry, demo autoplay."
+  output.textContent = "PASS: Info panel bounds, WebAssembly worker frames, first flips, cancellation, manual playback, radian entry, demo autoplay."
     + (mapModels ? " Background generation, saved map, latest three generated maps, model details, and manual angles with the active model."
       : " Map switching test requires WebGPU.");
 } catch (error) {

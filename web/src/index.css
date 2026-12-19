@@ -147,7 +147,12 @@ p { margin: 10px 0; }
   font-variant-numeric: tabular-nums;
 }
 .map-info p { margin: 8px 0 0; }
-#map-panel-info { max-height: 72dvh; overflow-y: auto; }
+#map-panel-info {
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  translate: 0 var(--info-offset, 0px);
+}
 .map-model-rod h3 { margin: 8px 0 4px; font-size: 0.85rem; }
 .map-navigation, .map-animation-settings { grid-column: 1; width: min(100%, 12rem); }
 .angle-entry { margin-top: 10px; }

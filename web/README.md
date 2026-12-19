@@ -39,6 +39,10 @@ The purple-to-yellow legend shows first-flip time. The color scale gives
 more space to early flips, where many of the crossings occur. Gray means
 no flip by the selected horizon.
 
+Open **Info** to see the compute backend, grid settings, and physical model.
+The panel shifts up to fit the visible page. Scroll inside the panel when
+the details exceed the available height.
+
 ## Animate pendulums
 
 On **Time to first flip**, open **Animations** and choose a mode.
@@ -143,8 +147,9 @@ short trajectories for parameterized models across WebGPU and WebAssembly.
 The animation test runs in a browser with WebAssembly and Web Workers. It
 compares worker playback with single trajectories in float32 and float64,
 including the final frame when integration ends between regular playback frames.
-It also checks cancellation, the two-second fade, the Enter gate, pausing,
-seeking, restart, the first-flip color change, radian entry, and demo autoplay.
+It also checks the viewport bounds of the Info panel, cancellation, the
+two-second fade, the Enter gate, pausing, seeking, restart, the first-flip
+color change, radian entry, and demo autoplay.
 With WebGPU available, it also checks model validation, selection among the
 three most recent generated maps, and manual playback with the active model.
 It checks that a run completes when the demo becomes hidden and stops
