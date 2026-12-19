@@ -117,16 +117,27 @@ function drawMap(
   ctx.strokeRect(Math.floor(x) - 2, Math.floor(y) - 2, 5, 5);
 }
 
-function nextFrame(signal: AbortSignal): Promise<void> {
+function waitForPreviewFrame(signal: AbortSignal): Promise<void> {
+  if (signal.aborted || document.visibilityState !== "visible") return Promise.resolve();
+
   return new Promise((resolve) => {
     const frame = requestAnimationFrame(finish);
+    // An occluded window can miss paint callbacks before its visibility changes.
+    const timer = globalThis.setTimeout(finish, 100);
     function finish() {
       cancelAnimationFrame(frame);
+      globalThis.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       signal.removeEventListener("abort", finish);
       resolve();
     }
+    function onVisibilityChange() {
+      if (document.visibilityState !== "visible") finish();
+    }
+    document.addEventListener("visibilitychange", onVisibilityChange);
     signal.addEventListener("abort", finish, { once: true });
     if (signal.aborted) finish();
+    else onVisibilityChange();
   });
 }
 
@@ -506,7 +517,7 @@ export default function App() {
     }
 
     try {
-      await nextFrame(signal);
+      await waitForPreviewFrame(signal);
       for await (const frame of generateGpuMap(size, dt, total, signal, waitUntilRunning, model)) {
         await waitUntilRunning();
         const now = performance.now() - run.pausedMs;
@@ -519,7 +530,7 @@ export default function App() {
         setGpuMap(nextMap);
         if (frame.progress === undefined || frame.step === total) measuredFrom ??= { at: now, progress };
         if (complete) completedMap = nextMap;
-        else await nextFrame(signal);
+        else await waitForPreviewFrame(signal);
       }
       if (!signal.aborted && completedMap) {
         const entry = { id: ++mapId.current, completedAt: Date.now(), map: completedMap };

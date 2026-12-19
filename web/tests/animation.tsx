@@ -57,7 +57,7 @@ async function until(condition: () => unknown, message: string, timeout = 5000) 
   const deadline = performance.now() + timeout;
   while (!condition()) {
     check(performance.now() < deadline, message);
-    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await new Promise<void>((resolve) => globalThis.setTimeout(resolve, 16));
   }
 }
 
@@ -241,12 +241,30 @@ async function checkMapModels() {
     check(choice && !choice.disabled && !choice.closest("[hidden]"), "The map choice is unavailable");
     flushSync(() => choice.click());
   }
-  async function runGeneration() {
+  async function runGeneration(inBackground = false) {
     await until(() => button("Estimate time")?.disabled === false, "The model could not be estimated");
     click("Estimate time");
     await until(() => button("Start generation")?.disabled === false, "The estimate did not finish");
-    click("Start generation");
-    await until(() => !host.querySelector(".generate-dialog"), "The generated map did not finish", 15000);
+    const originalFrame = globalThis.requestAnimationFrame;
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, "visibilityState");
+    try {
+      // Hide the page while generation is waiting for its first paint.
+      if (inBackground) globalThis.requestAnimationFrame = () => -1;
+      click("Start generation");
+      if (inBackground) {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+      await until(() => !host.querySelector(".generate-dialog"),
+        inBackground ? "The map did not finish with the page hidden" : "The generated map did not finish", 15000);
+    } finally {
+      if (inBackground) {
+        globalThis.requestAnimationFrame = originalFrame;
+        if (originalVisibility) Object.defineProperty(document, "visibilityState", originalVisibility);
+        else Reflect.deleteProperty(document, "visibilityState");
+        document.dispatchEvent(new Event("visibilitychange"));
+      }
+    }
   }
   async function checkSingle(expected: number) {
     location.hash = "single";
@@ -292,7 +310,7 @@ async function checkMapModels() {
     update(1, "Point mass (kg)", "1.2");
     update(1, "Position from pivot (%)", "50");
     update(2, "Length (m)", "0.75");
-    await runGeneration();
+    await runGeneration(true);
     await checkInfo("96 × 96", "Custom", ["50%"], 10);
 
     // Both models flip from these manual angles, at different times.
@@ -348,7 +366,7 @@ try {
   const mapModels = await checkMapModels();
   output.dataset.result = "pass";
   output.textContent = "PASS: WebAssembly worker frames, first flips, cancellation, manual playback, radian entry, demo autoplay."
-    + (mapModels ? " Saved map, latest three generated maps, model details, and manual angles with the active model."
+    + (mapModels ? " Background generation, saved map, latest three generated maps, model details, and manual angles with the active model."
       : " Map switching test requires WebGPU.");
 } catch (error) {
   output.dataset.result = "fail";

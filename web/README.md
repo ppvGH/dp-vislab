@@ -11,6 +11,8 @@ estimate and select **Start generation** when ready. The window shows progress a
 time remaining, with **Pause**, **Resume**, and **Stop** controls. It closes
 when the run completes. **Select map → Generated maps** lists the three most
 recent completed maps in the current page session, with their models.
+You can switch tabs or minimize the browser while generation runs. Keep the
+demo tab open to retain the run and its result.
 
 During the animated preview, cells are white while waiting for a flip. Each
 cell takes its time color when either arm crosses the upward vertical. Cells
@@ -143,6 +145,8 @@ It also checks cancellation, the two-second fade, the Enter gate, pausing,
 seeking, restart, the first-flip color change, radian entry, and demo autoplay.
 With WebGPU available, it also checks model validation, selection among the
 three most recent generated maps, and manual playback with the active model.
+It checks that a run completes when the demo becomes hidden and stops
+receiving paint callbacks.
 Both browser pages report `PASS` or `FAIL`.
 [Open the animation integration test](http://127.0.0.1:5173/dp-vislab/tests/animation.html)
 
