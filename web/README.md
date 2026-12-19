@@ -35,8 +35,8 @@ precision for WebAssembly playback. Rounding can move a crossing time
 across backends even when the precision and integration step match.
 
 WebGPU requires a compatible browser and GPU in a secure context such as
-GitHub Pages or a local loopback address. Saved maps and their WebAssembly
-trajectories are available without WebGPU.
+GitHub Pages or a local loopback address. The viewer can open published and
+local tiled maps and play their WebAssembly trajectories without WebGPU.
 
 The purple-to-yellow legend shows first-flip time. The color scale gives
 more space to early flips, where many of the crossings occur. Gray means
@@ -45,6 +45,20 @@ no flip by the selected horizon.
 Open **Info** to see the compute backend, grid settings, and physical model.
 The panel shifts up to fit the visible page. Scroll inside the panel when
 the details exceed the available height.
+
+## Open a local tiled map
+
+Export a map with `dp-vislab map --tiles`, then select **Select map → Open
+local map** in the [live demo](https://ppvgh.github.io/dp-vislab/). Choose the
+export folder containing `manifest.json` and the numbered tile folders.
+The browser shows a low-resolution overview first. It reads and caches the
+visible tiles as you zoom or pan, including at **Native detail** on a 32K map.
+The files stay on your computer.
+
+In **Animations**, select a cell in Single or a square in Multiple. The
+viewer looks up the native flip times and computes the selected trajectories
+using the export's model, precision, step, and duration.
+[32K export and playback tutorial](../docs/manual.md#open-a-map-from-your-computer)
 
 ## Animate pendulums
 
@@ -254,9 +268,9 @@ tiles occupy about 24 MB in `web/public/flip-tiles-uniform-rods`.
 **Point masses** was generated with CUDA and occupies about 29 MB in
 `web/public/flip-tiles-upright`.
 
-A worker loads and paints the selected dataset in strips. Each cell
-contributes to the overview through an area-weighted average of the colors
-under each screen pixel. Zooming and panning reuse these samples.
+For the published datasets, a worker loads and paints the selected map in
+strips. Each cell contributes to the overview through an area-weighted average
+of the colors under each screen pixel. Zooming and panning reuse these samples.
 **Native detail** centers the view around the current point or the center.
 **Simulation time** recolors the same data.
 
@@ -269,10 +283,9 @@ dp-vislab map --backend cuda --model uniform-rods --precision float32 --dt 0.01 
 ```
 
 The local Python package supports these presets and custom rods on CPU and
-CUDA. Its tiled export can generate larger grids, including 16,384 × 16,384,
-in a local directory. Live WebGPU generation in the demo goes up to
-8,192 × 8,192. [Local model settings](../docs/quickstart.md#choose-a-model) ·
-[16K export](../docs/quickstart.md#export-high-resolution-maps)
+CUDA. Its tiled export can generate larger grids, including 32,768 × 32,768.
+[Local model settings](../docs/quickstart.md#choose-a-model) ·
+[Open a local tiled map](#open-a-local-tiled-map)
 
 The exporter reports progress and estimated remaining time for either CPU
 or CUDA. Use a new destination directory. The manifest stores the step,
@@ -283,8 +296,8 @@ width stores the flip sample. The precision setting controls the RK4
 arithmetic. Click a cell and use **Zoom in** to center the view on it.
 Use **Zoom out** to return to a wider area.
 
-Place the generated 8K manifest and tiles in the corresponding dataset
-directory under `web/public` before deployment. The manifest records the rod
+To update a built-in map, place its generated 8K manifest and tiles in the
+corresponding dataset directory under `web/public`. The manifest records the rod
 parameters alongside the integration settings. The viewer can fall back to
 the small saved JSON snapshot when the tiled datasets are absent.
 

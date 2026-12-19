@@ -40,24 +40,44 @@ New maps default to 70 s and can run for up to 120 s. The sidebar's
 
 ## Open a map from your computer
 
-Export the map as compressed tiles. This example uses a CUDA-enabled Python
-installation to create a 32,768 × 32,768 grid over 70 s. The exporter needs
-2 GiB of temporary disk space for the raw samples, plus the compressed output.
+### Export a tiled map
+
+Run the following command from the repository root in an environment with
+the [CUDA-enabled Python package](quickstart.md#build-with-cuda). It simulates
+two uniform rods on a 32,768 × 32,768 grid in `float32`, with 6,000 steps of
+0.01 s for a total of 60 s. Allow 2 GiB of temporary disk space for the raw
+samples, plus space for the compressed tiles.
 
 ```console
-dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 32768 --dt 0.01 --seconds 70 --tiles build/flip-tiles-32k
+dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 32768 --seconds 60 --dt 0.01 --tiles build/flip-tiles-32k-60s
 ```
 
+Choose a new output directory for each export. After calculation reaches
+100%, wait for the command to finish writing the tiles and print the folder
+path. For a smaller trial, the standard CPU package can export a 256 × 256
+grid in the same format.
+
+```console
+dp-vislab map --backend cpu --model uniform-rods --size 256 --seconds 10 --dt 0.01 --tiles build/flip-tiles-test
+```
+
+### Open the folder and animate pendulums
+
 1. In the [live demo](https://ppvgh.github.io/dp-vislab/), choose **Select map → Open local map**.
-2. Select the directory containing `manifest.json` and the numbered tile
-   folders. Keep the export directory structure intact.
+2. Select `build/flip-tiles-32k-60s` or your chosen export directory. Select
+   the folder that contains `manifest.json` and the numbered tile folders.
 3. Use the overview to find a region, then zoom, pan, or select **Native detail**.
-4. Open **Animations**. In Single, select and confirm a cell. In Multiple,
-   choose a point and confirm the square. The viewer reads the selected cells'
-   first-flip times from the native tiles and computes their trajectories in
-   WebAssembly using the model, step, precision, and duration of the export.
-   For manually entered angles in Single, the viewer computes the trajectory
-   and flip time from those exact angles.
+   Open **Info** to check the model, resolution, step, and precision. The
+   **Simulation time** slider reaches 60 s for this export.
+4. Open **Animations → Single pendulum animation**, click a cell, and confirm
+   with **Play animation**. In **Multiple pendulums animation**, click a point,
+   position the square, and click again to confirm the region. Once the view
+   dims, press Enter or select **Play**.
+
+The viewer reads the first-flip times from the native tiles and computes the
+trajectories in WebAssembly using the export's parameters. For manually
+entered angles in Single, it computes both the trajectory and the flip time
+from those exact angles.
 
 The map files stay on your computer. The browser starts with a low-resolution
 overview and decodes tiles for the current view as you navigate. The opened

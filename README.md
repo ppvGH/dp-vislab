@@ -31,10 +31,14 @@ clock. In Single, **Watch demo** traces a heart from θ₁ = 2.453 rad and
 
 Saved-map playback uses the C++ simulator compiled to WebAssembly. Open
 **Generate new map** to compute a float32 map with WebGPU at up to
-8,192 × 8,192 cells. Choose **Point masses**, **Uniform rods**, or configure
-your own rods with **Customize**. Select **Estimate time** and then **Start
-generation**. **Select map → Generated maps** keeps the three most recent
-completed maps and their models for the current page session.
+8,192 × 8,192 cells and 120 s of simulation. Choose **Point masses**,
+**Uniform rods**, or configure your own rods with **Customize**. Select
+**Estimate time** and then **Start generation**. **Select map → Generated maps** keeps the three most recent
+results and their models for the current page session.
+
+**Select map → Open local map** opens a tiled export from your computer.
+You can pan, zoom to native detail, and animate one pendulum or a region of
+the grid. The viewer reads the visible tiles directly from your folder.
 
 The generation dialog shows the graphics adapter chosen by the browser.
 On Windows, if that is the integrated GPU and you want to use the dedicated
@@ -57,13 +61,18 @@ custom rod lengths, masses, and point-mass positions. Use the Python API
 to compute a single trajectory or generate a map on CPU or CUDA.
 [Local models](https://dp-vislab.readthedocs.io/en/latest/quickstart/#choose-a-model)
 
-The CLI exports grids beyond the browser's 8K generation limit as
-compressed tiles. With a CUDA-enabled installation, the following command
-generates a 16K map locally. [High-resolution export](https://dp-vislab.readthedocs.io/en/latest/quickstart/#export-high-resolution-maps)
+### Export a 32K map and open it in the demo
+
+Run this command with the CUDA-enabled package to export a 32,768 × 32,768
+grid of uniform rods over 60 s.
 
 ```console
-dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 16384 --dt 0.01 --seconds 70 --tiles build/flip-tiles-16k
+dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 32768 --seconds 60 --dt 0.01 --tiles build/flip-tiles-32k-60s
 ```
+
+After the export finishes, open **Select map → Open local map** in the demo
+and choose `build/flip-tiles-32k-60s`, the folder containing `manifest.json`.
+The export stays on your computer. [Export and animation tutorial](https://dp-vislab.readthedocs.io/en/latest/manual/#open-a-map-from-your-computer)
 
 ## Documentation
 

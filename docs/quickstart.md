@@ -165,6 +165,24 @@ allow 512 MiB of temporary disk space for up to 65,535 integration steps or
 step uses 7,000 integration steps. At 0.001 s it uses 70,000 steps. The first-flip
 time and the model affect how long generation takes.
 
+Open the folder containing `manifest.json` with **Select map → Open local map**
+in the web demo. The browser reads the tiles from disk and uses WebAssembly
+for playback. The tutorial includes a 32K CUDA export and a smaller CPU
+example. [Export and open a map](manual.md#open-a-map-from-your-computer)
+
+### Build with CUDA
+
+The optional CUDA backend requires an NVIDIA GPU, the CUDA Toolkit, and a
+compatible C++ compiler. From the repository root, activate your Python 3.13
+environment and build the package with pip. Quote the `-C` arguments in PowerShell.
+
+```console
+python -m pip install . "-Ccmake.define.DP_VISLAB_ENABLE_CUDA=ON"
+```
+
+To target the RTX 4060 used for the 32K example, add
+`"-Ccmake.define.CMAKE_CUDA_ARCHITECTURES=89"` to the command.
+
 ## Run the Python tests
 
 From the repository root, activate an environment with `dp-vislab` installed
