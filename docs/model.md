@@ -45,7 +45,7 @@ map**. Each generated map carries the selected model into Single and Multiple
 playback. Locally, use `--model` for CPU or CUDA maps, or pass `model=` to
 the Python simulation or map API. **Point masses** is the default. Native
 C++ callers can pass explicit coefficients.
-[Local model controls](quickstart.md#choose-a-model) · [Web model controls](../web/README.md#check-models-and-8k-generation)
+[Local model controls](quickstart.md#choose-a-model) · [Web model controls](https://github.com/ppvGH/dp-vislab/blob/main/web/README.md#check-models-and-8k-generation)
 
 
 ## State and units

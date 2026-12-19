@@ -191,7 +191,7 @@ ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
 
 CTest checks the equilibrium state, the map's early stop at the first flip,
 and integration with parameterized rods.
-The [browser tests](../web/README.md#test-the-web-demo) exercise WebGPU and
+The [browser tests](https://github.com/ppvGH/dp-vislab/blob/main/web/README.md#test-the-web-demo) exercise WebGPU and
 WebAssembly separately.
 
 ### View the C++ coverage report

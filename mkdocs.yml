@@ -1,0 +1,10 @@
+site_name: dp-vislab
+site_description: User manual, local quickstart, and physical model
+repo_url: https://github.com/ppvGH/dp-vislab
+theme:
+  name: readthedocs
+nav:
+  - Home: index.md
+  - User manual: manual.md
+  - Quickstart: quickstart.md
+  - Physical model: model.md
