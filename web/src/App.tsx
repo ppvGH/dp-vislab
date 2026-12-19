@@ -70,8 +70,9 @@ type GpuMap = {
 
 type GeneratedMap = {
   id: number;
-  completedAt: number;
+  savedAt: number;
   map: GpuMap;
+  stopped: boolean;
 };
 
 type GenerationRun = {
@@ -436,17 +437,30 @@ export default function App() {
     return () => globalThis.removeEventListener("hashchange", navigate);
   }, [clearSelection]);
 
-  function stopGeneration() {
+  function cancelGeneration() {
     const run = generation.current;
-    if (!run) return;
+    if (!run) return false;
+    generation.current = null;
     run.request.abort();
     run.paused?.resume();
-    generation.current = null;
+    return true;
+  }
+
+  function rememberGeneratedMap(map: GpuMap, stopped: boolean) {
+    const entry = { id: ++mapId.current, savedAt: Date.now(), map, stopped };
+    setGeneratedMaps(previous => [entry, ...previous].slice(0, GENERATED_MAP_LIMIT));
+  }
+
+  function stopGeneration() {
+    if (!gpuMap || !cancelGeneration()) return;
+    // Keep the frame visible at the time of the click, even if a newer frame was queued.
+    setGpuMap(gpuMap);
+    rememberGeneratedMap(gpuMap, true);
     setGenerationStatus("stopped");
   }
 
   function showMap(generated: GpuMap | null) {
-    stopGeneration();
+    cancelGeneration();
     setGenerationStatus(null);
     setGpuMap(generated);
     setDuration(generated ? Number((generated.steps * generated.dt).toPrecision(6)) : MAX_DURATION);
@@ -539,8 +553,7 @@ export default function App() {
         else await waitForPreviewFrame(signal);
       }
       if (!signal.aborted && completedMap) {
-        const entry = { id: ++mapId.current, completedAt: Date.now(), map: completedMap };
-        setGeneratedMaps(previous => [entry, ...previous].slice(0, GENERATED_MAP_LIMIT));
+        rememberGeneratedMap(completedMap, false);
         setGenerationStatus("completed");
       }
     } catch (reason) {
@@ -1048,10 +1061,10 @@ export default function App() {
               } : undefined,
             };
           })}
-            generatedMaps={generatedMaps.map(({ id, completedAt, map }) => ({
+            generatedMaps={generatedMaps.map(({ id, savedAt, map, stopped }) => ({
               id,
               title: `${modelName(map.model)} · ${map.size} × ${map.size}`,
-              details: `Δt ${map.dt} s · ${Number((map.steps * map.dt).toPrecision(6))} s · ${new Date(completedAt).toLocaleTimeString()}`,
+              details: `Δt ${map.dt} s · ${Number((map.steps * map.dt).toPrecision(6))} s · ${stopped ? "Stopped · " : ""}${new Date(savedAt).toLocaleTimeString()}`,
               active: gpuMap === map,
               select: () => showMap(map),
             }))}

@@ -32,7 +32,8 @@ marks cells without a recorded flip by the displayed time.
 
 Browser generation uses WebGPU. Keep the demo tab open during a run. Under
 **Select map → Generated maps**, the browser keeps the three most recent
-completed maps for the current page session.
+results for the current page session. **Stop** saves the current partial map
+there so you can reopen it later in the session.
 
 ## Animate pendulums
 

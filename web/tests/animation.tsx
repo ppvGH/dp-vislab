@@ -277,6 +277,12 @@ async function checkMapModels() {
       return [x, y, width].join(",");
     }).join("|");
   }
+  function mapPixels() {
+    const canvas = host.querySelector<HTMLCanvasElement>("canvas.map");
+    const context = canvas?.getContext("2d");
+    check(canvas && context, "The map canvas is unavailable");
+    return context.getImageData(0, 0, canvas.width, canvas.height).data;
+  }
   async function runGeneration(inBackground = false, stop = false) {
     await until(() => button("Estimate time")?.disabled === false, "The model could not be estimated");
     click("Estimate time");
@@ -292,14 +298,20 @@ async function checkMapModels() {
       check(host.querySelector(".map-header .generation-controls progress"), "Progress was missing from the header");
       check(workspaceGeometry() === geometry, "Generation moved the map or the side panels");
       if (stop) {
+        const progress = host.querySelector<HTMLProgressElement>(".generation-controls progress");
+        check(progress, "The progress bar is missing");
+        await until(() => progress.value > 0 && progress.value < 1
+          && mapPixels().some((channel, index) => index % 4 !== 3 && channel !== 255),
+        "The map did not show a flip before it was stopped");
         click("Pause");
         check(button("Resume"), "The header did not expose Resume after pausing");
+        const stoppedFrame = mapPixels();
         click("Resume");
         check(button("Pause"), "The header did not expose Pause after resuming");
         click("Stop");
         check(!host.querySelector(".generation-controls") && button("Generate new map")?.disabled === false,
           "Stopping did not remove the controls and restore generation");
-        return;
+        return stoppedFrame;
       }
       if (inBackground) {
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
@@ -403,8 +415,22 @@ async function checkMapModels() {
     click("Select map");
     check(generatedChoices()[2].getAttribute("aria-current") === "true", "Select map did not mark the restored map as active");
     click("Generate new map");
-    await runGeneration(false, true);
-    check(generatedChoices().length === 3, "Stopping added an incomplete map to the recent list");
+    const stoppedFrame = await runGeneration(false, true);
+    check(stoppedFrame, "The stopped map has no captured frame");
+    click("Select map");
+    const stopped = generatedChoices()[0];
+    check(generatedChoices().length === 3 && stopped?.textContent?.includes("Stopped"),
+      "The stopped map was not saved as the newest generated map");
+    check(stopped.getAttribute("aria-current") === "true", "The stopped map was not the active result");
+    chooseMap(savedChoice("Uniform rods"));
+    click("Select map");
+    chooseMap(stopped);
+    await until(() => {
+      const restored = mapPixels();
+      return restored.length === stoppedFrame.length && restored.every((value, index) => value === stoppedFrame[index]);
+    }, "Reopening the stopped map did not restore the last partial frame");
+    check(host.querySelector(".map-legend .map-hint")?.textContent?.includes("Pending at stop"),
+      "The restored map no longer distinguishes pending cells");
     return true;
   } finally {
     root.unmount();
@@ -423,7 +449,7 @@ try {
   const mapModels = await checkMapModels();
   output.dataset.result = "pass";
   output.textContent = "PASS: Info panel bounds, WebAssembly worker frames, first flips, cancellation, manual playback, radian entry, demo autoplay."
-    + (mapModels ? " Non-shifting generation controls, pause/resume/stop, background generation, saved and generated maps, and manual angles with the active model."
+    + (mapModels ? " Non-shifting generation controls, paused and stopped maps, background generation, saved and generated maps, and manual angles with the active model."
       : " Map switching test requires WebGPU.");
 } catch (error) {
   output.dataset.result = "fail";

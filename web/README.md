@@ -11,8 +11,9 @@ Open **Generate new map**, choose **Grid size**, **Time step (s)**,
 estimate and select **Start generation** when ready. The dialog closes so you
 can watch the map fill in. The progress bar and **Pause**, **Resume**, and
 **Stop** controls appear above the map during the run.
-**Select map → Generated maps** lists the three most
-recent completed maps in the current page session, with their models.
+**Select map → Generated maps** lists the three most recent results in the
+current page session, with their models. Maps saved with **Stop** are marked
+**Stopped**.
 You can switch tabs or minimize the browser while generation runs. Keep the
 demo tab open to retain the run and its result.
 
@@ -21,9 +22,10 @@ cell takes its time color when either arm crosses the upward vertical. Cells
 still waiting at the end turn gray. Map generation stops integrating each cell
 at its first flip. Open an animation page to replay trajectories through the
 full simulated interval. Use **Select map → Saved maps** to switch back to
-**Uniform rods** or **Point masses**. **Stop** leaves the current preview visible. If the run stops
-during native refinement, the completed preview remains available and native
-cell selection requires a completed map.
+**Uniform rods** or **Point masses**. **Stop** keeps the current map visible
+and saves it in **Generated maps**. You can reopen it after switching maps.
+If the run stops during native refinement, the saved result contains the
+completed preview. Native cell selection requires a completed native grid.
 
 WebGPU uses the same fixed-step RK4 model and flip definition as the saved
 map. The shader and live trajectories use float32. [WGSL floating-point
