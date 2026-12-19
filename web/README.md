@@ -158,8 +158,16 @@ three most recent generated maps, and manual playback with the active model.
 It checks that a run completes when the demo becomes hidden and stops
 receiving paint callbacks. It also checks the 120 s generation limit and
 the sidebar slider when switching maps with different horizons.
-Both browser pages report `PASS` or `FAIL`.
 [Open the animation integration test](http://127.0.0.1:5173/dp-vislab/tests/animation.html)
+
+### Test local map folders
+
+This browser test uses a sparse 32K tile pyramid to check folder import,
+zoom, pan, native tile addressing, and Single and Multiple playback. A full
+32K export is unnecessary. The file input variant exercises the fallback
+folder picker.
+[Open the local map test](http://127.0.0.1:5173/dp-vislab/tests/local-maps.html) ·
+[Open the file input variant](http://127.0.0.1:5173/dp-vislab/tests/local-maps.html?file-input)
 
 ### Check the full animation flows
 

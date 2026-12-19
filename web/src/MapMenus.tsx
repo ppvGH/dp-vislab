@@ -12,12 +12,13 @@ type Props = {
   savedMaps: MapOption[];
   generatedMaps: MapOption[];
   onGenerate: () => void;
+  onOpenLocal?: () => void;
   generating?: boolean;
   info: ReactNode;
 };
 type Menu = "select-map" | "animations" | "info";
 
-export function MapMenus({ savedMaps, generatedMaps, onGenerate, generating, info }: Props) {
+export function MapMenus({ savedMaps, generatedMaps, onGenerate, onOpenLocal, generating, info }: Props) {
   const [open, setOpen] = useState<Menu | null>(null);
   const nav = useRef<HTMLElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -82,6 +83,9 @@ export function MapMenus({ savedMaps, generatedMaps, onGenerate, generating, inf
 
   const items = [
     { id: "select-map", label: "Select map", content: <>
+      {onOpenLocal && <div className="map-source-options">
+        <button type="button" onClick={() => choose(onOpenLocal)}>Open local map</button>
+      </div>}
       {[
         { id: "saved-maps", title: "Saved maps", maps: savedMaps },
         { id: "generated-maps", title: "Generated maps", maps: generatedMaps },

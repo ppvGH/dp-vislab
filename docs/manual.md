@@ -38,6 +38,34 @@ there so you can reopen it later in the session.
 New maps default to 70 s and can run for up to 120 s. The sidebar's
 **Simulation time** slider runs up to the horizon of the active map.
 
+## Open a map from your computer
+
+Export the map as compressed tiles. This example uses a CUDA-enabled Python
+installation to create a 32,768 × 32,768 grid over 70 s. The exporter needs
+2 GiB of temporary disk space for the raw samples, plus the compressed output.
+
+```console
+dp-vislab map --backend cuda --model uniform-rods --precision float32 --size 32768 --dt 0.01 --seconds 70 --tiles build/flip-tiles-32k
+```
+
+1. In the [live demo](https://ppvgh.github.io/dp-vislab/), choose **Select map → Open local map**.
+2. Select the directory containing `manifest.json` and the numbered tile
+   folders. Keep the export directory structure intact.
+3. Use the overview to find a region, then zoom, pan, or select **Native detail**.
+4. Open **Animations**. In Single, select and confirm a cell. In Multiple,
+   choose a point and confirm the square. The viewer reads the selected cells'
+   first-flip times from the native tiles and computes their trajectories in
+   WebAssembly using the model, step, precision, and duration of the export.
+   For manually entered angles in Single, the viewer computes the trajectory
+   and flip time from those exact angles.
+
+The map files stay on your computer. The browser starts with a low-resolution
+overview and decodes tiles for the current view as you navigate. The opened
+folder is available from **Select map** during the page session. To reopen it
+after a reload, choose the directory again. Local maps and their playback use
+the exported samples and WebAssembly, so WebGPU is only needed to generate a
+new map in the browser.
+
 ## Animate pendulums
 
 - **Single pendulum animation** lets you select a map cell or enter two

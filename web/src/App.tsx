@@ -4,7 +4,7 @@ import {
   mapPixel, panWindow, sampledIndex, sampleRegion, windowBounds, zoomWindow,
   type Cell, type CellBounds, type MapWindow,
 } from "./map-view";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { simulateTrajectory, type Precision, type State } from "./trajectory";
 import { AngleAxes, type AngleExtent, type DegreeRange } from "./AngleAxes";
 import { ConfirmPendulum } from "./ConfirmPendulum";
@@ -17,7 +17,10 @@ import {
   estimateGpuMapSeconds, generateGpuMap, gpuSupport, previewSize, simulateGpuRegion, simulateGpuTrajectory, WEBGPU_PRECISION,
   type GpuMapFrame, type GpuSupport,
 } from "./webgpu";
-import { FLIP_CRITERION, readCellSamples, readManifest, SAVED_MAPS, type SavedManifest, type SavedMapId, type TileManifest } from "./saved-tiles";
+import {
+  FLIP_CRITERION, localMapFiles, localTileReader, readCellSamples, readLocalCellSamples, readLocalMap, readManifest, SAVED_MAPS,
+  type LocalMap, type LocalTileSource, type SavedManifest, type SavedMapId, type TileManifest,
+} from "./saved-tiles";
 import type { SavedMapEvent, SavedMapRequest } from "./saved-raster";
 
 type MapData = {
@@ -165,7 +168,9 @@ export default function App() {
   const [gpuMap, setGpuMap] = useState<GpuMap | null>(null);
   const [generatedMaps, setGeneratedMaps] = useState<GeneratedMap[]>([]);
   const [savedMaps, setSavedMaps] = useState<SavedManifest[]>([]);
-  const [savedMapId, setSavedMapId] = useState<SavedMapId>(SAVED_MAPS[0].id);
+  const [savedMapId, setSavedMapId] = useState<SavedMapId | "local">(SAVED_MAPS[0].id);
+  const [localMap, setLocalMap] = useState<LocalMap | null>(null);
+  const [localMapError, setLocalMapError] = useState("");
   const [duration, setDuration] = useState(DEFAULT_DURATION);
   const [generationConfig, setGenerationConfig] = useState<GenerationConfig>({
     size: 512, dt: 0.01, duration: DEFAULT_DURATION, model: POINT_MASSES,
@@ -207,6 +212,8 @@ export default function App() {
   const zoomRequest = useRef(0);
   const savedWorker = useRef<Worker | null>(null);
   const rasterId = useRef(0);
+  const localFolderInput = useRef<HTMLInputElement>(null);
+  const localImportId = useRef(0);
 
   const cancelPlayback = useCallback(() => {
     trajectoryRequest.current?.abort();
@@ -251,8 +258,12 @@ export default function App() {
     };
   }, [cancelPlayback]);
 
-  const savedManifest = savedMaps.find(({ dataset }) => dataset === savedMapId) ?? savedMaps[0];
-  const saved = gpuMap ? null : savedManifest;
+  const selectedLocal = savedMapId === "local" ? localMap : null;
+  const selectedPublished = savedMaps.find(({ dataset }) => dataset === savedMapId) ?? savedMaps[0];
+  const local = gpuMap ? null : selectedLocal;
+  const published = gpuMap || local ? null : selectedPublished;
+  const saved = local?.manifest ?? published;
+  const readLocalTile = useMemo(() => local && localTileReader(local), [local]);
   const activeModel = gpuMap?.model ?? saved?.model ?? POINT_MASSES;
   const activeModelName = modelName(activeModel);
   const running = generationStatus === "running" || generationStatus === "paused";
@@ -287,8 +298,13 @@ export default function App() {
   const colors = useMemo(() => flipColors(steps), [steps]);
 
   useEffect(() => {
-    if (!savedManifest) return;
+    if (!local && !published) return;
 
+    function clearMapCanvas() {
+      const canvas = mapCanvas.current;
+      if (canvas) canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
+    }
+    if (local) clearMapCanvas();
     const worker = new Worker(new URL("./saved-map.worker.ts", import.meta.url), { type: "module" });
     savedWorker.current = worker;
     let displayedRaster = -1;
@@ -296,7 +312,10 @@ export default function App() {
       if (data.type === "progress") {
         setLoadedRows(data.rows);
       } else if (data.type === "error") {
-        setSavedError(data.message);
+        if (data.id === undefined || data.id === rasterId.current) {
+          if (local && displayedRaster !== data.id) clearMapCanvas();
+          setSavedError(data.message);
+        }
       } else if (data.id === rasterId.current) {
         const canvas = mapCanvas.current;
         const ctx = canvas?.getContext("2d");
@@ -309,15 +328,17 @@ export default function App() {
           displayedRaster = data.id;
         }
         ctx.putImageData(image, 0, data.top);
+        if (local) setSavedError("");
       }
     };
     worker.onerror = (event) => setSavedError(event.message || "The saved map worker stopped.");
-    worker.postMessage({ type: "load", manifest: savedManifest } satisfies SavedMapRequest);
+    if (local) worker.postMessage({ type: "load-local", map: local } satisfies SavedMapRequest);
+    else if (published) worker.postMessage({ type: "load", manifest: published } satisfies SavedMapRequest);
     return () => {
       worker.terminate();
       savedWorker.current = null;
     };
-  }, [savedManifest, downloadAttempt]);
+  }, [local, published, downloadAttempt]);
 
   useEffect(() => {
     const canvas = mapCanvas.current;
@@ -463,14 +484,56 @@ export default function App() {
     setGenerationStatus("stopped");
   }
 
-  function showMap(generated: GpuMap | null, manifest: TileManifest | undefined = savedManifest) {
+  function showMap(generated: GpuMap | null, manifest: TileManifest | undefined = selectedLocal?.manifest ?? selectedPublished) {
     const tiled = manifest ?? map;
     cancelGeneration();
     setGenerationStatus(null);
     setGpuMap(generated);
     setDuration(generated ? generated.steps * generated.dt : (tiled?.steps ?? 0) * (tiled?.dt_s ?? 0));
     setWindow(null);
+    setSavedError("");
+    setLocalMapError("");
     clearSelection();
+  }
+
+  async function importLocalMap(name: string, source: LocalTileSource, id: number) {
+    try {
+      const imported = await readLocalMap(name, source);
+      if (id !== localImportId.current) return;
+      setLocalMap(imported);
+      setSavedMapId("local");
+      showMap(null, imported.manifest);
+    } catch (reason) {
+      if (id === localImportId.current) setLocalMapError(String(reason));
+    }
+  }
+
+  async function openLocalMap() {
+    const picker = globalThis as typeof globalThis & {
+      showDirectoryPicker?: (options: { mode: "read" }) => Promise<FileSystemDirectoryHandle>;
+    };
+    setLocalMapError("");
+    if (!picker.showDirectoryPicker) {
+      localFolderInput.current?.click();
+      return;
+    }
+    const id = ++localImportId.current;
+    try {
+      const directory = await picker.showDirectoryPicker({ mode: "read" });
+      await importLocalMap(directory.name, { directory }, id);
+    } catch (reason) {
+      if (id !== localImportId.current) return;
+      if (reason instanceof DOMException && reason.name === "AbortError") return;
+      setLocalMapError(String(reason));
+    }
+  }
+
+  function openLocalFiles(event: ChangeEvent<HTMLInputElement>) {
+    const input = event.currentTarget;
+    if (!input.files?.length) return;
+    const { name, source } = localMapFiles(input.files);
+    input.value = "";
+    void importLocalMap(name, source, ++localImportId.current);
   }
 
   function changeGenerationConfig(config: GenerationConfig) {
@@ -697,8 +760,9 @@ export default function App() {
   }
 
   async function selectedSamples(cells: Cell[], signal: AbortSignal): Promise<number[] | undefined> {
-    if (saved) {
-      return readCellSamples(saved, cells, signal).catch(() => {
+    if (local && readLocalTile) return readLocalCellSamples(local.manifest, readLocalTile, cells, signal);
+    if (published) {
+      return readCellSamples(published, cells, signal).catch(() => {
         signal.throwIfAborted();
         return undefined;
       });
@@ -722,9 +786,12 @@ export default function App() {
           : simulateTrajectory(initialState(angles), dt, playbackSteps, signal, precision, model),
         selection.angles ? undefined : selectedSamples([selection.cell], signal),
       ]);
+      const sample = mapSamples?.[0];
       return {
-        kind: "single", angles, trajectory, model,
-        flipColor: flipColor(palette, mapSamples?.[0] ?? trajectory.firstFlipSample),
+        kind: "single", angles, model,
+        trajectory: local && sample !== undefined
+          ? { ...trajectory, firstFlipSample: sample <= playbackSteps ? sample : 0 } : trajectory,
+        flipColor: flipColor(palette, sample ?? trajectory.firstFlipSample),
         autoPlay: demo, trail: demo ? { seconds: 6, opacity: 0.85 } : undefined,
       };
     });
@@ -760,7 +827,9 @@ export default function App() {
         selectedSamples(grid.cells, signal),
       ]);
       return {
-        kind: "region", grid, motion, viewport, autoPlay, model: activeModel,
+        kind: "region", grid, viewport, autoPlay, model: activeModel,
+        motion: local && mapSamples
+          ? { ...motion, firstFlips: Uint32Array.from(mapSamples, sample => sample <= playbackSteps ? sample : 0) } : motion,
         flipColors: grid.cells.map((_, index) => flipColor(palette, mapSamples?.[index] ?? motion.firstFlips[index])),
       };
     });
@@ -936,7 +1005,7 @@ export default function App() {
   const marked = square ? windowBounds(square) : saved && cell ? cellBounds(cell, cell) : null;
   const regionStyle = marked ? boxPosition(marked, view) : null;
   const canPan = Boolean(window) && !canPlace && !zooming;
-  const accumulating = Boolean(saved && loadedRows < saved.size);
+  const accumulating = Boolean(published && loadedRows < published.size);
   const mapDuration = Number((availableSteps * dt).toPrecision(6));
   const angleLabel = angleUnit === "radians" ? "rad" : "°";
   const angleLimit = angleUnit === "radians" ? Math.PI : 180;
@@ -996,14 +1065,15 @@ export default function App() {
   const info = <div className="map-info">
     <h2>Compute</h2>
     <dl>
-      <dt>Backend</dt><dd>WebGPU</dd>
-      <dt>Precision</dt><dd>{WEBGPU_PRECISION}</dd>
-      <dt>GPU</dt><dd>{gpuName}</dd>
+      <dt>Backend</dt><dd>{local ? "WebAssembly playback" : "WebGPU"}</dd>
+      <dt>Precision</dt><dd>{local ? precision : WEBGPU_PRECISION}</dd>
+      {!local && <><dt>GPU</dt><dd>{gpuName}</dd></>}
     </dl>
     <h2>Current map</h2>
     <dl>
-      <dt>Source</dt><dd>{gpuMap ? "Generated" : saved ? "Saved" : "Saved overview"}</dd>
+      <dt>Source</dt><dd>{local ? "Local folder" : gpuMap ? "Generated" : saved ? "Saved" : "Saved overview"}</dd>
       <dt>Grid size</dt><dd>{size} × {size}</dd>
+      {local && <><dt>Folder</dt><dd>{local.name}</dd></>}
       <dt>Simulation time</dt><dd>{mapDuration} s</dd>
       {gpuMap && <><dt>Simulated time</dt><dd>{(gpuMap.frame.step * dt).toFixed(timeDigits)} / {mapDuration} s</dd></>}
       {horizon !== mapDuration && <><dt>Shown through</dt><dd>{horizon} s</dd></>}
@@ -1046,23 +1116,26 @@ export default function App() {
       </header>
       <div className="map-workspace">
         {page === "map" ? <div className="map-navigation">
-          <MapMenus savedMaps={SAVED_MAPS.map(({ id, name }) => {
+          <MapMenus savedMaps={[...SAVED_MAPS.map(({ id, name }) => {
             const manifest = savedMaps.find(({ dataset }) => dataset === id);
             return {
               id,
               title: "8K · " + name,
               details: "Δt " + (manifest?.dt_s ?? 0.01) + " s",
-              active: saved?.dataset === id,
+              active: published?.dataset === id,
               select: manifest ? () => {
-                if (savedManifest?.dataset !== id) {
-                  setLoadedRows(0);
-                  setSavedError("");
-                }
+                if (published?.dataset !== id) setLoadedRows(0);
                 setSavedMapId(id);
                 showMap(null, manifest);
               } : undefined,
             };
-          })}
+          }), ...(localMap ? [{
+            id: "local",
+            title: localMap.name,
+            details: `Local · ${localMap.manifest.size} × ${localMap.manifest.size} · ${modelName(localMap.manifest.model ?? POINT_MASSES)}`,
+            active: Boolean(local),
+            select: () => { setSavedMapId("local"); showMap(null, localMap.manifest); },
+          }] : [])]}
             generatedMaps={generatedMaps.map(({ id, savedAt, map, stopped }) => ({
               id,
               title: `${modelName(map.model)} · ${map.size} × ${map.size}`,
@@ -1070,7 +1143,7 @@ export default function App() {
               active: gpuMap === map,
               select: () => showMap(map),
             }))}
-            onGenerate={() => setGeneratorOpen(true)} generating={running} info={info} />
+            onGenerate={() => setGeneratorOpen(true)} onOpenLocal={openLocalMap} generating={running} info={info} />
           <section id="map-instructions" className="map-instructions" aria-labelledby="map-instructions-title">
             <h2 id="map-instructions-title">Explore the map</h2>
             <p>Each point represents a double pendulum starting at angles θ₁ and θ₂. Its color shows when
@@ -1096,13 +1169,13 @@ export default function App() {
                 {!comparison && <p>{animationInstruction}</p>}
               </div>
             </section>
-            <section className="animation-demo" aria-labelledby="animation-demo-title">
+            {!local && <section className="animation-demo" aria-labelledby="animation-demo-title">
               <h2 id="animation-demo-title">Demo</h2>
               <p>{page === "single" ? "Watch the tip of the uniform-rod pendulum trace a heart."
                 : <>Compare pendulums starting near θ₁ = {MULTIPLE_DEMO_DEGREES[0]}° and θ₂ = {MULTIPLE_DEMO_DEGREES[1]}°.</>}</p>
               <button type="button" className="watch-demo" onClick={watchDemo}
                 disabled={!canInspect || size < 2 || zooming || computing > 0}>Watch demo</button>
-            </section>
+            </section>}
           </div>}
         <div className="map-content">{renderMap()}</div>
         <aside className="map-sidebar" aria-label="Map legend and tools">
@@ -1145,12 +1218,15 @@ export default function App() {
             }}>{computing || zooming ? "Cancel" : page === "single" ? "Choose another pendulum" : "Choose another region"}</button>
           </div>}
           {saved && savedError && <p className="map-status" role="alert">
-            Could not load the saved map. <button type="button" onClick={retrySavedMap}>Retry download</button>
+            {local ? savedError : "Could not load the saved map."}{" "}
+            <button type="button" onClick={retrySavedMap}>{local ? "Retry local tiles" : "Retry download"}</button>
           </p>}
+          {localMapError && <p className="map-status" role="alert">{localMapError}</p>}
           {generationError && !generatorOpen && <p className="map-status" role="alert">{generationError}</p>}
           {error && <p className="map-status" role="alert">{error}</p>}
         </aside>
       </div>
+      <input ref={localFolderInput} type="file" webkitdirectory="" hidden onChange={openLocalFiles} />
       {generatorOpen && <GenerateMapDialog config={generationConfig} maxDuration={MAX_GENERATION_DURATION}
         gpuName={gpuName} gpuLimit={gpu?.gridLimit} estimate={estimate}
         error={generationError} onConfigChange={changeGenerationConfig} onEstimate={estimateMap}

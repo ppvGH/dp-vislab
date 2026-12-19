@@ -23,6 +23,8 @@ export type TileManifest = {
 
 export type GridSamples = Uint16Array | Uint32Array;
 export type SavedManifest = TileManifest & { dataset: SavedMapId };
+export type LocalTileSource = { directory: FileSystemDirectoryHandle } | { files: Map<string, File> };
+export type LocalMap = { name: string; manifest: TileManifest; source: LocalTileSource };
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 function tileRoot(dataset: SavedMapId): string {
@@ -34,26 +36,67 @@ function sampleBytes(manifest: TileManifest): 2 | 4 {
   return manifest.version === 2 ? 2 : manifest.sample_bytes;
 }
 
-export async function readManifest(signal: AbortSignal, dataset: SavedMapId): Promise<SavedManifest | null> {
-  const response = await fetch(tileRoot(dataset) + "manifest.json", { signal });
-  if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
-
-  const manifest: TileManifest = await response.json();
-  if ((manifest.version !== 2 && manifest.version !== 3)
+function validateManifest(manifest: TileManifest): TileManifest {
+  if (!manifest || (manifest.version !== 2 && manifest.version !== 3)
     || manifest.flip_criterion !== FLIP_CRITERION
     || manifest.tile_size !== 256 || !Number.isInteger(Math.log2(manifest.size))
-    || manifest.size < manifest.tile_size || !Number.isFinite(manifest.dt_s) || manifest.dt_s <= 0
+    || !Number.isSafeInteger(manifest.size) || manifest.size < manifest.tile_size
+    || !Number.isFinite(manifest.dt_s) || manifest.dt_s <= 0
     || !Number.isInteger(manifest.steps) || manifest.steps < 0 || manifest.steps > 0x7fff_ffff
+    || !Number.isFinite(manifest.dt_s * manifest.steps)
     || (manifest.version === 3 && manifest.precision !== "float32" && manifest.precision !== "float64")
     || (sampleBytes(manifest) !== 2 && sampleBytes(manifest) !== 4)
     || (sampleBytes(manifest) === 2 && manifest.steps > 65535)) {
-    throw new Error("The saved map manifest is invalid.");
+    throw new Error("The map manifest is invalid.");
   }
   if (manifest.model !== undefined) {
     if (!Array.isArray(manifest.model) || manifest.model.length !== 2) throw new Error("Invalid saved map model.");
     checkedCoefficients(manifest.model, manifest.version === 3 ? manifest.precision : "float64");
   }
-  return { ...manifest, dataset };
+  return manifest;
+}
+
+export async function readManifest(signal: AbortSignal, dataset: SavedMapId): Promise<SavedManifest | null> {
+  const response = await fetch(tileRoot(dataset) + "manifest.json", { signal });
+  if (!response.ok || !response.headers.get("content-type")?.includes("json")) return null;
+  return { ...validateManifest(await response.json()), dataset };
+}
+
+async function localFile(source: LocalTileSource, path: string): Promise<File> {
+  try {
+    if ("files" in source) {
+      const file = source.files.get(path);
+      if (file) return file;
+    } else {
+      const [folder, filename] = path.split("/");
+      const directory = filename ? await source.directory.getDirectoryHandle(folder) : source.directory;
+      return await (await directory.getFileHandle(filename ?? folder)).getFile();
+    }
+  } catch (error) {
+    if (!(error instanceof DOMException) || error.name !== "NotFoundError") throw error;
+  }
+  throw new Error(`Missing ${path} in the local map folder.`);
+}
+
+export async function readLocalMap(name: string, source: LocalTileSource): Promise<LocalMap> {
+  const file = await localFile(source, "manifest.json");
+  let manifest: TileManifest;
+  try {
+    manifest = JSON.parse(await file.text());
+  } catch {
+    throw new Error("Could not read manifest.json as JSON.");
+  }
+  return { name, manifest: validateManifest(manifest), source };
+}
+
+export function localMapFiles(files: FileList): { name: string; source: LocalTileSource } {
+  const name = files[0].webkitRelativePath.split("/")[0];
+  const paths = new Map<string, File>();
+  for (const file of Array.from(files)) {
+    const path = file.webkitRelativePath.slice(name.length + 1);
+    if (path === "manifest.json" || /^\d+\/\d+-\d+\.bin\.gz$/.test(path)) paths.set(path, file);
+  }
+  return { name, source: { files: paths } };
 }
 
 export function decodeTileSamples(manifest: TileManifest, bytes: ArrayBuffer): GridSamples {
@@ -69,12 +112,7 @@ export function decodeTileSamples(manifest: TileManifest, bytes: ArrayBuffer): G
   return Uint16Array.from({ length: count }, (_, index) => view.getUint16(index * width, true));
 }
 
-async function readTile(
-  manifest: SavedManifest, row: number, col: number, signal: AbortSignal,
-): Promise<GridSamples> {
-  const response = await fetch(tileRoot(manifest.dataset) + manifest.size + "/" + row + "-" + col + ".bin.gz", { signal });
-  if (!response.ok) throw new Error("Could not load the saved map tile (" + response.status + ").");
-  let bytes = await response.arrayBuffer();
+async function decodeTile(manifest: TileManifest, bytes: ArrayBuffer, signal: AbortSignal): Promise<GridSamples> {
   const header = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, 2));
   if (header[0] === 31 && header[1] === 139) {
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -83,6 +121,66 @@ async function readTile(
   signal.throwIfAborted();
 
   return decodeTileSamples(manifest, bytes);
+}
+
+async function readTile(
+  manifest: SavedManifest, row: number, col: number, signal: AbortSignal,
+): Promise<GridSamples> {
+  const response = await fetch(tileRoot(manifest.dataset) + tilePath(manifest.size, row, col), { signal });
+  if (!response.ok) throw new Error("Could not load the saved map tile (" + response.status + ").");
+  return decodeTile(manifest, await response.arrayBuffer(), signal);
+}
+
+function tilePath(level: number, row: number, col: number): string {
+  return `${level}/${row}-${col}.bin.gz`;
+}
+
+const LOCAL_TILE_CACHE_SIZE = 32;
+
+export function localTileReader(map: LocalMap) {
+  const cache = new Map<string, GridSamples>();
+  return async (level: number, row: number, col: number, signal: AbortSignal): Promise<GridSamples> => {
+    signal.throwIfAborted();
+    const path = tilePath(level, row, col);
+    const cached = cache.get(path);
+    if (cached) {
+      cache.delete(path);
+      cache.set(path, cached);
+      return cached;
+    }
+    const file = await localFile(map.source, path);
+    signal.throwIfAborted();
+    const tile = await decodeTile(map.manifest, await file.arrayBuffer(), signal);
+    cache.set(path, tile);
+    if (cache.size > LOCAL_TILE_CACHE_SIZE) cache.delete(cache.keys().next().value!);
+    return tile;
+  };
+}
+
+export type LocalTileReader = ReturnType<typeof localTileReader>;
+
+export async function readLocalCellSamples(
+  manifest: TileManifest, read: LocalTileReader, cells: Cell[], signal: AbortSignal,
+): Promise<number[]> {
+  const width = manifest.tile_size;
+  const groups = new Map<string, { row: number; col: number; indices: number[] }>();
+  cells.forEach(({ row, col }, i) => {
+    const tileRow = Math.floor(row / width);
+    const tileCol = Math.floor(col / width);
+    const key = `${tileRow}-${tileCol}`;
+    const group = groups.get(key) ?? { row: tileRow, col: tileCol, indices: [] };
+    group.indices.push(i);
+    groups.set(key, group);
+  });
+  const result = new Array<number>(cells.length);
+  for (const group of groups.values()) {
+    const tile = await read(manifest.size, group.row, group.col, signal);
+    for (const i of group.indices) {
+      const { row, col } = cells[i];
+      result[i] = tile[(row % width) * width + col % width];
+    }
+  }
+  return result;
 }
 
 export async function readCellSamples(
