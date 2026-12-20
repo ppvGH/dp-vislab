@@ -331,7 +331,7 @@ gh run watch RUN_ID --exit-status
 Replace `RUN_ID` with the ID from the workflow run. The workflow builds the
 WebAssembly module and publishes `web/dist`. The saved tile datasets and JSON
 snapshot are part of that directory. Maps generated through the demo stay
-in the browser's memory. The workflow also measures C++ line coverage and
-publishes the README badge at `badges/cpp-coverage.svg`. After the run
-succeeds, open the live demo and check the default **Uniform rods** map
-and the Single heart demo.
+in the browser's memory. The workflow also measures C++ and Python line
+coverage and publishes both README badges in `badges/`. After the run succeeds,
+open the live demo and check the default **Uniform rods** map and the Single
+heart demo.

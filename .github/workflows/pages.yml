@@ -39,10 +39,38 @@ jobs:
       - name: Generate C++ coverage
         uses: ./.github/actions/cpp-coverage
 
-      - name: Add the coverage badge to the site
+      - name: Add the coverage badges to the site
+        env:
+          COVERAGE_FILE: build/coverage/python-pages.data
         run: |
           mkdir -p web/dist/badges
           cp build/coverage/report/cpp-coverage.svg web/dist/badges/
+          python -m pip install . coverage==7.18.0
+          python -m coverage run --source=dp_vislab -m unittest discover -s tests -p test_api.py -v
+          python -m coverage json -o build/coverage/python-pages.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          totals = json.loads(Path("build/coverage/python-pages.json").read_text(encoding="utf-8"))["totals"]
+          if not totals["num_statements"]:
+              raise SystemExit("The Python tests produced no line coverage.")
+          percent = totals["percent_covered"]
+          label = f"{percent:.0f}%"
+          color = "#287a3d" if percent >= 90 else "#946119" if percent >= 75 else "#ab3e36"
+          (Path("web/dist/badges") / "python-coverage.svg").write_text(f"""
+          <svg xmlns="http://www.w3.org/2000/svg" width="166" height="20" role="img"
+               aria-label="Python line coverage {label}">
+            <title>Python line coverage {label}</title>
+            <rect width="166" height="20" rx="3" fill="{color}"/>
+            <path d="M3 0H116V20H3Q0 20 0 17V3Q0 0 3 0" fill="#404650"/>
+            <g fill="#fff" text-anchor="middle" font-family="Verdana,sans-serif" font-size="11">
+              <text x="58" y="14">Python coverage</text>
+              <text x="141" y="14">{label}</text>
+            </g>
+          </svg>
+          """.strip() + "\n", encoding="utf-8")
+          PY
 
       - uses: actions/upload-pages-artifact@v5
         with:

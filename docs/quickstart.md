@@ -209,6 +209,8 @@ The Windows CPU wheel job measures line coverage for the installed Python
 package while it runs the tests. Download `python-coverage` from the
 **Artifacts** section of a successful [CI run](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml).
 Extract the archive and open `index.html` to see which lines the tests exercise.
+The Python coverage badge in the README shows the coverage of the same suite
+on the CPU package built during the latest GitHub Pages deployment.
 
 ## Run the native C++ tests
 
