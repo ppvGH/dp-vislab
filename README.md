@@ -1,5 +1,6 @@
 # dp-vislab
 
+[![Live demo](https://img.shields.io/badge/Live%20demo-Open-0f766e)](https://ppvgh.github.io/dp-vislab/)
 [![C++ line coverage](https://ppvgh.github.io/dp-vislab/badges/cpp-coverage.svg)](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml)
 [![Python line coverage](https://ppvgh.github.io/dp-vislab/badges/python-coverage.svg)](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml)
 [![Read the Docs](https://app.readthedocs.org/projects/dp-vislab/badge/?version=latest)](https://dp-vislab.readthedocs.io/en/latest/manual/)
