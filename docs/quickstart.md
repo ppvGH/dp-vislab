@@ -4,9 +4,9 @@
 
 Use 64-bit CPython 3.13 on Windows or Linux x86-64. Open the latest
 successful run of the [CI workflow](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml).
-Under **Artifacts**, download `wheel-cp313-windows-2025` or
-`wheel-cp313-ubuntu-24.04` for your platform. Extract the `.whl` file into
-your working directory.
+Sign in to GitHub to download workflow artifacts. Under **Artifacts**, download
+`wheel-cp313-windows-2025` or `wheel-cp313-ubuntu-24.04` for your platform.
+Extract the `.whl` file into your working directory.
 
 Run the commands for your platform from that directory. If the downloaded
 wheel has a different filename, use its actual name in the install command.
@@ -22,7 +22,7 @@ python -m venv .venv
 
 ```bash
 python3.13 -m venv .venv
-.venv/bin/python -m pip install ./dp_vislab-0.1.0-cp313-cp313-manylinux_2_24_x86_64.manylinux_2_28_x86_64.whl
+.venv/bin/python -m pip install ./dp_vislab-0.1.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
 ```
 
 ## Simulate a trajectory
