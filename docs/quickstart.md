@@ -199,6 +199,13 @@ The suite also checks JSON and tiled exports through the CLI and verifies that a
 pendulum selected in Matplotlib changes color at its first flip and keeps moving.
 These tests run without opening a window.
 
+### View the Python coverage report
+
+The Windows CPU wheel job measures line coverage for the installed Python
+package while it runs the tests. Download `python-coverage` from the
+**Artifacts** section of a successful [CI run](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml).
+Extract the archive and open `index.html` to see which lines the tests exercise.
+
 ## Run the native C++ tests
 
 From the repository root, configure the C++ test target with a C++17 compiler

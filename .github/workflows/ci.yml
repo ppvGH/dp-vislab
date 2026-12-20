@@ -72,10 +72,23 @@ jobs:
 
       - name: Build and test wheel
         uses: pypa/cibuildwheel@v4.3.5
+        env:
+          CIBW_TEST_REQUIRES_WINDOWS: coverage==7.18.0
+          CIBW_TEST_COMMAND_WINDOWS: >-
+            python -m coverage run --source=dp_vislab -m unittest discover -s tests -p test_api.py -v &&
+            python -m coverage html -d "{project}/build/coverage/python"
 
       - name: Upload wheel
         uses: actions/upload-artifact@v7
         with:
           name: wheel-cp313-${{ matrix.os }}
           path: wheelhouse/*.whl
+          if-no-files-found: error
+
+      - name: Upload Python coverage report
+        if: matrix.os == 'windows-2025'
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-coverage
+          path: build/coverage/python/
           if-no-files-found: error
