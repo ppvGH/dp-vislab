@@ -1,8 +1,6 @@
 # dp-vislab
 
-[![CI](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml/badge.svg?branch=main&event=push)](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml)
 [![C++ line coverage](https://ppvgh.github.io/dp-vislab/badges/cpp-coverage.svg)](https://github.com/ppvGH/dp-vislab/actions/workflows/ci.yml)
-[![GitHub Pages](https://github.com/ppvGH/dp-vislab/actions/workflows/pages.yml/badge.svg?branch=main)](https://ppvgh.github.io/dp-vislab/)
 [![Read the Docs](https://app.readthedocs.org/projects/dp-vislab/badge/?version=latest)](https://dp-vislab.readthedocs.io/en/latest/manual/)
 
 dp-vislab maps the motion of a double pendulum in the browser and in Python.
