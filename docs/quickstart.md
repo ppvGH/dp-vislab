@@ -195,6 +195,9 @@ python -m unittest discover -s tests -p test_api.py -v
 The first-flip regression checks three initial conditions on the default
 96 × 96 grid. It verifies that a flip is detected for each condition
 and that its reported time is within one integration step of the expected time.
+The suite also checks JSON and tiled exports through the CLI and verifies that a
+pendulum selected in Matplotlib changes color at its first flip and keeps moving.
+These tests run without opening a window.
 
 ## Run the native C++ tests
 

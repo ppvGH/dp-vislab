@@ -1,19 +1,22 @@
 """Contract and numerical checks for the installed Python package."""
 
+from contextlib import redirect_stderr, redirect_stdout
 import gzip
+from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import numpy as np
 
 from dp_vislab import POINT_MASSES, UNIFORM_RODS, Rod, simulate
 from dp_vislab._core import _simulate_with_flip
-
+from dp_vislab.cli import main
 from dp_vislab.maps import first_turn_map, iter_row_samples, iter_turn_frames, map_metadata
 from dp_vislab.models import model_from_metadata
+from dp_vislab.plotting import show_first_turn_map
 from dp_vislab.tiles import export_tiles
 
 
@@ -252,3 +255,122 @@ class FirstFlipTileTests(unittest.TestCase):
             data = gzip.decompress((output / "256" / "0-0.bin.gz").read_bytes())
             self.assertEqual(len(data), 256 * 256 * 4)
             self.assertEqual(np.frombuffer(data, dtype="<u4")[0], 69999)
+
+
+class MapCommandTests(unittest.TestCase):
+    def test_json_export_uses_selected_model_precision_and_duration(self):
+        """The map command forwards its settings and writes the resulting grid as JSON."""
+        with TemporaryDirectory() as work:
+            output = Path(work) / "results" / "map.json"
+            args = [
+                "dp-vislab", "map", "--size", "16", "--dt", "0.01", "--seconds", "0.404",
+                "--model", "uniform-rods", "--precision", "float32", "--output", str(output),
+            ]
+            with patch("sys.argv", args), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                main()
+            actual = json.loads(output.read_text(encoding="utf-8"))
+
+        expected = first_turn_map(16, 0.01, 40, precision="float32", model=UNIFORM_RODS)
+        self.assertEqual(actual, expected)
+
+    def test_tiled_export_preserves_the_custom_model_and_flip_samples(self):
+        """Open the manifest and native tile written by the public map command."""
+        model = (Rod(1.5, 0.25, 1.2, 0.5), Rod(0.75, 0.5, 0.8, 1))
+        with TemporaryDirectory() as work:
+            output = Path(work) / "tiles"
+            args = [
+                "dp-vislab", "map", "--size", "256", "--dt", "0.1", "--steps", "4",
+                "--model", "custom", "--rod1", *map(str, model[0]), "--rod2", *map(str, model[1]),
+                "--precision", "float32", "--tiles", str(output),
+            ]
+            with patch("sys.argv", args), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                main()
+            manifest = json.loads((output / "manifest.json").read_text(encoding="utf-8"))
+            data = gzip.decompress((output / "256" / "0-0.bin.gz").read_bytes())
+
+        self.assertEqual(model_from_metadata(manifest), model)
+        self.assertEqual((manifest["size"], manifest["dt_s"], manifest["steps"]), (256, 0.1, 4))
+        self.assertEqual((manifest["precision"], manifest["sample_bytes"]), ("float32", 2))
+        metadata = map_metadata(256, 0.1, 4, precision="float32", model=model)
+        _, samples = list(iter_turn_frames(metadata))[-1]
+        np.testing.assert_array_equal(
+            np.frombuffer(data, dtype="<u2").reshape(256, 256), np.maximum(samples, 0),
+        )
+
+    def test_custom_map_without_both_rods_is_rejected(self):
+        """An incomplete custom model gives a usage error and leaves no output file."""
+        with TemporaryDirectory() as work:
+            output = Path(work) / "map.json"
+            args = [
+                "dp-vislab", "map", "--model", "custom", "--rod1", "1", "0", "1", "1",
+                "--output", str(output),
+            ]
+            with patch("sys.argv", args), redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("--model custom requires both --rod1 and --rod2", stderr.getvalue())
+            self.assertFalse(output.exists())
+
+
+class MapPlaybackTests(unittest.TestCase):
+    def test_clicked_pendulum_changes_color_at_first_flip_and_keeps_moving(self):
+        """Click a real map cell and advance playback without a GUI or a wall-clock wait."""
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from matplotlib import pyplot as plt
+        from matplotlib.backend_bases import MouseButton, MouseEvent, TimerBase
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        model = (Rod(1.5, 0.25, 1.2, 0.5), Rod(0.75, 0.5, 0.8, 1))
+        dt, steps = 0.01, 100
+        result = first_turn_map(16, dt, steps, model=model)
+        row, col = 15, 14
+        theta1, theta2 = result["theta1_rad"][col], result["theta2_rad"][row]
+        flip = result["first_flip_s"][row][col]
+        self.assertIsNotNone(flip)
+        self.assertLess(flip, dt * steps)
+
+        timer = Mock(spec=TimerBase)
+        with (
+            patch.object(FigureCanvasAgg, "new_timer", return_value=timer),
+            patch.object(plt, "show"),
+            patch("dp_vislab.plotting.monotonic", return_value=0.0) as clock,
+        ):
+            show_first_turn_map(result)
+            fig = plt.gcf()
+            self.addCleanup(plt.close, fig)
+            map_ax, pendulum_ax = fig.axes[:2]
+            fig.canvas.draw()
+            x, y = map_ax.transData.transform((theta1, theta2))
+            click = MouseEvent("button_press_event", fig.canvas, x, y, button=MouseButton.LEFT)
+            fig.canvas.callbacks.process(click.name, click)
+            timer.start.assert_called_once()
+
+            draw_frame = timer.add_callback.call_args.args[0]
+            rods = pendulum_ax.lines[0]
+            before_flip = rods.get_color()
+            clock.return_value = flip - dt / 2
+            draw_frame()
+            self.assertEqual(rods.get_color(), before_flip)
+
+            clock.return_value = flip
+            draw_frame()
+            after_flip = rods.get_color()
+            self.assertNotEqual(after_flip, before_flip)
+            flip_positions = rods.get_xydata().copy()
+            timer.stop.reset_mock()
+
+            clock.return_value = dt * steps
+            draw_frame()
+            self.assertEqual(rods.get_color(), after_flip)
+            self.assertFalse(np.allclose(rods.get_xydata(), flip_positions))
+            timer.stop.assert_called_once()
+
+        _, states = simulate((theta1, theta2, 0.0, 0.0), dt, steps, model=model)
+        angles = states[-1, :2]
+        lengths = np.array([rod.length for rod in model])
+        segments = lengths[:, None] * np.column_stack((np.sin(angles), -np.cos(angles)))
+        expected = np.vstack(((0.0, 0.0), segments.cumsum(axis=0)))
+        np.testing.assert_allclose(rods.get_xydata(), expected, atol=1e-12)
