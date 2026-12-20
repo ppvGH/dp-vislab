@@ -1,11 +1,14 @@
 """Contract and numerical checks for the installed Python package."""
 
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import redirect_stderr, redirect_stdout
 import gzip
+from importlib.util import find_spec
 from io import StringIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import unittest
 from unittest.mock import Mock, patch
 
@@ -14,7 +17,9 @@ import numpy as np
 from dp_vislab import POINT_MASSES, UNIFORM_RODS, Rod, simulate
 from dp_vislab._core import _simulate_with_flip
 from dp_vislab.cli import main
-from dp_vislab.maps import first_turn_map, iter_row_samples, iter_turn_frames, map_metadata
+from dp_vislab.maps import (
+    first_turn_map, iter_row_samples, iter_turn_frames, map_metadata, map_turn_times,
+)
 from dp_vislab.models import model_from_metadata
 from dp_vislab.plotting import show_first_turn_map
 from dp_vislab.tiles import export_tiles
@@ -97,6 +102,36 @@ class SimulateTests(unittest.TestCase):
         self.assertLess(float(np.max(np.abs(energy - energy[0]))), 1e-8)
 
 class FirstFlipMapTests(unittest.TestCase):
+    def test_map_rejects_invalid_settings(self):
+        """Reject invalid grid or solver settings before generating any samples."""
+        cases = (
+            ({"size": 0}, "Grid size must be positive"),
+            ({"dt": 0}, "dt must be finite and positive"),
+            ({"dt": float("inf")}, "dt must be finite and positive"),
+            ({"steps": -1}, "Steps must be between"),
+            ({"steps": 2**31}, "Steps must be between"),
+            ({"precision": "float16"}, "Precision must be float64 or float32"),
+            ({"backend": "invalid"}, "Unknown backend"),
+        )
+        for overrides, message in cases:
+            with self.subTest(settings=overrides), self.assertRaisesRegex(ValueError, message):
+                first_turn_map(**({"size": 16, "dt": 0.01, "steps": 10} | overrides))
+
+    def test_old_map_without_model_or_precision_uses_original_defaults(self):
+        """Replay maps saved before the model and precision were written to their metadata."""
+        result = first_turn_map(16, 0.01, 50)
+        legacy = {key: value for key, value in result.items() if key not in ("model", "precision")}
+        _, samples = list(iter_turn_frames(legacy))[-1]
+        self.assertEqual(map_turn_times(samples, legacy["dt_s"]), result["first_flip_s"])
+
+    def test_map_iterators_reject_unsupported_precision_from_metadata(self):
+        """A map with invalid precision must not silently run in a different precision."""
+        metadata = {**map_metadata(16, 0.01, 50), "precision": "float16"}
+        for generate in (iter_turn_frames, iter_row_samples):
+            with self.subTest(iterator=generate.__name__):
+                with self.assertRaisesRegex(ValueError, "Precision must be float64 or float32"):
+                    next(generate(metadata))
+
     def test_detects_upright_crossings_on_either_arm(self):
         """Record both crossing directions, including a flip before a reversal."""
         dt = 0.01
@@ -179,6 +214,13 @@ class LocalModelTests(unittest.TestCase):
 
 
 class CudaFlipMapTests(unittest.TestCase):
+    def test_cpu_wheel_reports_that_cuda_is_unavailable(self):
+        """An explicit CUDA request should explain what is missing on a CPU-only install."""
+        if find_spec("dp_vislab._cuda") is not None:
+            self.skipTest("This case applies to the CPU wheel")
+        with self.assertRaisesRegex(RuntimeError, r"CUDA backend unavailable.*DP_VISLAB_ENABLE_CUDA=ON"):
+            first_turn_map(16, 0.01, 1, backend="cuda")
+
     def test_batched_export_matches_progressive_samples(self):
         """Keep exact first-flip samples after several device-only dispatches."""
         try:
@@ -212,8 +254,39 @@ class CudaFlipMapTests(unittest.TestCase):
                 _, cpu = list(iter_turn_frames(metadata))[-1]
                 np.testing.assert_array_equal(custom, cpu)
 
+                previous = np.full((32, 32), -1, dtype=np.int32)
+                for step, samples in iter_turn_frames(metadata, "cuda"):
+                    reported = previous >= 0
+                    np.testing.assert_array_equal(samples[reported], previous[reported])
+                    self.assertLessEqual(int(samples.max()), step)
+                    previous = samples.copy()
+                self.assertEqual(step, metadata["steps"])
+                np.testing.assert_array_equal(previous, custom)
+
 
 class FirstFlipTileTests(unittest.TestCase):
+    def test_tiled_export_rejects_unsupported_grid_sizes(self):
+        """Reject grids that cannot form complete tile levels without creating a folder."""
+        with TemporaryDirectory() as work:
+            output = Path(work) / "tiles"
+            for size in (128, 384):
+                with self.subTest(size=size):
+                    with self.assertRaisesRegex(ValueError, "power-of-two size of at least 256"):
+                        export_tiles(size, 0.01, 1, "cpu", output, lambda *_: None)
+                    self.assertFalse(output.exists())
+
+    def test_tiled_export_preserves_an_existing_directory(self):
+        """A second export to the same folder leaves the existing map untouched."""
+        with TemporaryDirectory() as work:
+            output = Path(work) / "tiles"
+            output.mkdir()
+            manifest = output / "manifest.json"
+            manifest.write_bytes(b'{"size": 256}\n')
+            with self.assertRaisesRegex(FileExistsError, "Tile directory already exists"):
+                export_tiles(256, 0.01, 1, "cpu", output, lambda *_: None)
+            self.assertEqual(manifest.read_bytes(), b'{"size": 256}\n')
+            self.assertEqual(list(output.iterdir()), [manifest])
+
     def test_tile_levels_preserve_sample_coordinates(self):
         """Keep exact cell indices at full size and representative cells in the overview."""
         samples = np.zeros((512, 512), dtype=np.int32)
@@ -297,20 +370,51 @@ class MapCommandTests(unittest.TestCase):
             np.frombuffer(data, dtype="<u2").reshape(256, 256), np.maximum(samples, 0),
         )
 
-    def test_custom_map_without_both_rods_is_rejected(self):
-        """An incomplete custom model gives a usage error and leaves no output file."""
+    def test_invalid_map_options_leave_no_export(self):
+        """Explain invalid options before creating a JSON file or a tile directory."""
+        cases = (
+            ("--output", ("--model", "custom", "--rod1", "1", "0", "1", "1"), "custom requires both"),
+            ("--output", ("--rod2", "1", "0", "1", "1"), "require --model custom"),
+            ("--output", ("--seconds", "nan"), "Duration and time step must be finite and positive"),
+            ("--output", ("--seconds", "1", "--dt", "0"), "Duration and time step must be finite and positive"),
+            ("--tiles", ("--show",), "--show expects JSON output"),
+        )
+        with TemporaryDirectory() as work:
+            output = Path(work) / "map"
+            for output_flag, options, message in cases:
+                with (
+                    self.subTest(options=options),
+                    patch("sys.argv", ["dp-vislab", "map", *options, output_flag, str(output)]),
+                    redirect_stderr(StringIO()) as stderr,
+                ):
+                    with self.assertRaises(SystemExit) as error:
+                        main()
+                    self.assertEqual(error.exception.code, 2)
+                    self.assertIn(message, stderr.getvalue())
+                    self.assertFalse(output.exists())
+
+    def test_failed_json_write_preserves_the_previous_map(self):
+        """A partial serialization must neither replace an existing map nor leave a temp file."""
+        def partial_write(result, stream, **options):
+            stream.write('{"first_flip_s": [')
+            raise OSError("simulated write failure")
+
         with TemporaryDirectory() as work:
             output = Path(work) / "map.json"
-            args = [
-                "dp-vislab", "map", "--model", "custom", "--rod1", "1", "0", "1", "1",
-                "--output", str(output),
-            ]
-            with patch("sys.argv", args), redirect_stderr(StringIO()) as stderr:
+            original = b'{"first_flip_s": [[null]]}\n'
+            output.write_bytes(original)
+            args = ["dp-vislab", "map", "--size", "4", "--steps", "1", "--output", str(output)]
+            with (
+                patch("sys.argv", args),
+                patch("dp_vislab.cli.json.dump", side_effect=partial_write),
+                redirect_stderr(StringIO()) as stderr,
+            ):
                 with self.assertRaises(SystemExit) as error:
                     main()
             self.assertEqual(error.exception.code, 2)
-            self.assertIn("--model custom requires both --rod1 and --rod2", stderr.getvalue())
-            self.assertFalse(output.exists())
+            self.assertIn("simulated write failure", stderr.getvalue())
+            self.assertEqual(output.read_bytes(), original)
+            self.assertEqual(list(Path(work).iterdir()), [output])
 
 
 class MapPlaybackTests(unittest.TestCase):
@@ -344,6 +448,17 @@ class MapPlaybackTests(unittest.TestCase):
             map_ax, pendulum_ax = fig.axes[:2]
             fig.canvas.draw()
             x, y = map_ax.transData.transform((theta1, theta2))
+            right_click = MouseEvent("button_press_event", fig.canvas, x, y, button=MouseButton.RIGHT)
+            fig.canvas.callbacks.process(right_click.name, right_click)
+            map_ax.set_xlim(-4.0, 4.0)
+            outside_x, outside_y = map_ax.transData.transform((3.5, 0.0))
+            outside = MouseEvent("button_press_event", fig.canvas, outside_x, outside_y, button=MouseButton.LEFT)
+            fig.canvas.callbacks.process(outside.name, outside)
+            timer.start.assert_not_called()
+
+            map_ax.set_xlim(-np.pi, np.pi)
+            fig.canvas.draw()
+            x, y = map_ax.transData.transform((theta1, theta2))
             click = MouseEvent("button_press_event", fig.canvas, x, y, button=MouseButton.LEFT)
             fig.canvas.callbacks.process(click.name, click)
             timer.start.assert_called_once()
@@ -374,3 +489,136 @@ class MapPlaybackTests(unittest.TestCase):
         segments = lengths[:, None] * np.column_stack((np.sin(angles), -np.cos(angles)))
         expected = np.vstack(((0.0, 0.0), segments.cumsum(axis=0)))
         np.testing.assert_allclose(rods.get_xydata(), expected, atol=1e-12)
+
+
+class ProgressiveMapTests(unittest.TestCase):
+    def _drive_plot(self, on_show):
+        """Drive only the GUI timer manually and let the real worker compute each frame."""
+        import matplotlib
+
+        matplotlib.use("Agg")
+        from matplotlib import pyplot as plt
+        from matplotlib.backend_bases import TimerBase
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+
+        executor = ThreadPoolExecutor(max_workers=1)
+        self.addCleanup(executor.shutdown)
+        submit = executor.submit
+        submitted = []
+        playback, progress = Mock(spec=TimerBase), Mock(spec=TimerBase)
+
+        def remember_future(function, *args):
+            future = submit(function, *args)
+            submitted.append(future)
+            return future
+
+        def tick(*, wait_for_frame=True):
+            if wait_for_frame:
+                ready, _ = wait([submitted[-1]], timeout=5)
+                self.assertTrue(ready, "The map worker did not produce its next frame")
+            progress.add_callback.call_args.args[0]()
+
+        def show(*, block):
+            fig = plt.gcf()
+            self.addCleanup(plt.close, fig)
+            on_show(fig, tick, playback)
+
+        self.enterContext(patch.object(executor, "submit", side_effect=remember_future))
+        self.enterContext(patch("dp_vislab.plotting.ThreadPoolExecutor", return_value=executor))
+        self.enterContext(patch.object(FigureCanvasAgg, "new_timer", side_effect=[playback, progress]))
+        self.enterContext(patch.object(plt, "show", side_effect=show))
+
+    def test_progress_timer_does_not_wait_for_an_unfinished_frame(self):
+        """Keep the plot responsive while the worker is still calculating a frame."""
+        release_frame = Event()
+        metadata = map_metadata(4, 0.01, 1)
+        completed = Mock()
+
+        def frames():
+            if not release_frame.wait(timeout=5):
+                raise TimeoutError("The progress timer waited for the map worker")
+            yield 1, np.full((4, 4), -1, dtype=np.int32)
+
+        def on_show(fig, tick, _playback):
+            try:
+                tick(wait_for_frame=False)
+                completed.assert_not_called()
+                self.assertTrue(np.ma.getmaskarray(fig.axes[0].images[0].get_array()).all())
+            finally:
+                release_frame.set()
+            tick()
+
+        self._drive_plot(on_show)
+        show_first_turn_map(metadata, frames=frames(), on_complete=completed)
+        completed.assert_called_once_with({**metadata, "first_flip_s": [[None] * 4 for _ in range(4)]})
+
+    def test_show_exports_only_the_completed_progressive_map(self):
+        """Pending cells cannot play, then the last frame saves the same map as a batch export."""
+        from matplotlib.backend_bases import MouseButton, MouseEvent
+
+        with TemporaryDirectory() as work:
+            output = Path(work) / "map.json"
+            size, dt, steps = 16, 0.1, 4
+
+            def on_show(fig, tick, playback):
+                map_ax = fig.axes[0]
+                image = map_ax.images[0]
+                self.assertTrue(np.ma.getmaskarray(image.get_array()).all())
+                tick()
+                self.assertTrue(np.ma.getmaskarray(image.get_array())[size // 2, size // 2])
+                self.assertFalse(output.exists())
+                x, y = map_ax.transData.transform((0.0, 0.0))
+                click = MouseEvent("button_press_event", fig.canvas, x, y, button=MouseButton.LEFT)
+                fig.canvas.callbacks.process(click.name, click)
+                playback.start.assert_not_called()
+
+                for _ in range(steps - 1):
+                    tick()
+                self.assertFalse(np.ma.getmaskarray(image.get_array()).any())
+                self.assertEqual(image.get_array()[size // 2, size // 2], -1)
+
+            self._drive_plot(on_show)
+            args = [
+                "dp-vislab", "map", "--show", "--size", str(size), "--dt", str(dt), "--steps", str(steps),
+                "--model", "uniform-rods", "--precision", "float32", "--output", str(output),
+            ]
+            with patch("sys.argv", args), redirect_stdout(StringIO()):
+                main()
+            actual = json.loads(output.read_text(encoding="utf-8"))
+
+        expected = first_turn_map(size, dt, steps, precision="float32", model=UNIFORM_RODS)
+        self.assertEqual(actual, expected)
+
+    def test_closing_progressive_view_preserves_the_previous_export(self):
+        """Closing the plot before the final frame leaves the previous JSON export intact."""
+        def close_after_first_frame(_fig, tick, _playback):
+            tick()
+
+        self._drive_plot(close_after_first_frame)
+        with TemporaryDirectory() as work:
+            output = Path(work) / "map.json"
+            original = b'{"first_flip_s": [[null]]}\n'
+            output.write_bytes(original)
+            args = ["dp-vislab", "map", "--show", "--size", "16", "--steps", "4", "--output", str(output)]
+            with patch("sys.argv", args), redirect_stdout(StringIO()):
+                main()
+            self.assertEqual(output.read_bytes(), original)
+
+    def test_progressive_worker_error_reaches_the_cli_without_saving(self):
+        """An invalid physical model reported by the worker cannot produce an export."""
+        def show_worker_error(_fig, tick, _playback):
+            tick()
+
+        self._drive_plot(show_worker_error)
+        with TemporaryDirectory() as work:
+            output = Path(work) / "map.json"
+            args = [
+                "dp-vislab", "map", "--show", "--size", "16", "--steps", "4", "--model", "custom",
+                "--rod1", "1", "0", "1", "1", "--rod2", "1", "0", "1", "0", "--output", str(output),
+            ]
+            with patch("sys.argv", args), redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as error:
+                    main()
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn("inertia matrix", stderr.getvalue())
+            self.assertFalse(output.exists())

@@ -195,9 +195,13 @@ python -m unittest discover -s tests -p test_api.py -v
 The first-flip regression checks three initial conditions on the default
 96 × 96 grid. It verifies that a flip is detected for each condition
 and that its reported time is within one integration step of the expected time.
-The suite also checks JSON and tiled exports through the CLI and verifies that a
-pendulum selected in Matplotlib changes color at its first flip and keeps moving.
-These tests run without opening a window.
+The suite also checks CLI exports, incompatible options, and preservation of
+existing files when an export fails. Headless Matplotlib tests check playback
+through the first flip and confirm that progressive generation saves a JSON map
+after the last frame. With the optional CUDA extension and a compatible GPU,
+the suite checks that progressive generation retains previously detected flips
+and compares its final grid and the tiled export samples with CPU results in
+both precisions.
 
 ### View the Python coverage report
 
