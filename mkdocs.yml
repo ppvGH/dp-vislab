@@ -1,6 +1,7 @@
 site_name: dp-vislab
 site_description: User manual, local quickstart, and physical model
 repo_url: https://github.com/ppvGH/dp-vislab
+edit_uri: edit/main/docs/
 theme:
   name: readthedocs
 nav:
