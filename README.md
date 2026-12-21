@@ -79,8 +79,9 @@ The export stays on your computer. [Export and animation tutorial](https://dp-vi
 ## Documentation
 
 The user manual, quickstart, and physical model are available on
-[Read the Docs](https://dp-vislab.readthedocs.io/en/latest/).
+**[Read the Docs](https://dp-vislab.readthedocs.io/en/latest/)**.
 
-- [Web demo, build, and deployment](web/README.md)
+### Developer documentation
+
+- [Web build, browser tests, and deployment](web/README.md)
 - [Native C++ tests](docs/quickstart.md#run-the-native-c-tests)
-- [Browser tests](web/README.md#test-the-web-demo)
