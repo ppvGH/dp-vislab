@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { MapWindow, RegionGrid } from "./map-view";
 import type { RegionMotion, Trajectory } from "./trajectory";
@@ -218,7 +218,8 @@ export function PendulumComparison({ animation, digits, mapFrame, instructionsTa
     return () => cancelAnimationFrame(frame);
   }, [animation, digits, dt, lastTime, playing, revision, steps]);
 
-  useEffect(() => {
+  // Install the key handler before the ready prompt is painted.
+  useLayoutEffect(() => {
     if (!awaitingStart || !fadeComplete || steps === 0) return;
 
     function startWithEnter(event: KeyboardEvent) {

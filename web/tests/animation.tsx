@@ -109,7 +109,7 @@ async function checkPlayer(motion: RegionMotion) {
 
   const button = (text: string) => Array.from(controls.querySelectorAll("button"))
     .find((element) => element.textContent === text);
-  const pressEnter = () => mapFrame.dispatchEvent(new KeyboardEvent("keydown", {
+  const pressEnter = () => !mapFrame.dispatchEvent(new KeyboardEvent("keydown", {
     key: "Enter", bubbles: true, cancelable: true,
   }));
 
@@ -120,11 +120,11 @@ async function checkPlayer(motion: RegionMotion) {
     const fade = mapFrame.querySelector(".animation-dim")?.getAnimations()[0];
     check(slider && canvas && fade?.effect?.getTiming().duration === 2000, "The player did not start a two-second fade");
     check(button("Play")?.disabled, "Playback could start before the fade finished");
-    pressEnter();
+    check(!pressEnter(), "Enter was handled during the fade");
     await until(() => mapFrame.querySelector(".playback-prompt")?.textContent?.includes("Press Enter"),
       "The Enter prompt did not appear after the fade");
     check(slider.valueAsNumber === 0 && hasColor(canvas, 255, 255, 255), "The pendulums moved or recolored before Enter");
-    pressEnter();
+    check(pressEnter(), "The prompt appeared before Enter could be handled");
     await until(() => slider.valueAsNumber > 0, "Enter did not start playback");
     const pause = button("Pause");
     check(pause, "Playback did not expose a Pause control");
