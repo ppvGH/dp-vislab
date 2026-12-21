@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <iostream>
+#include <limits>
 #include <string_view>
 #include <utility>
 
@@ -25,10 +26,19 @@ bool upright_crossing_cases()
     using pendulum::pi;
     using Sample = pendulum::State<double>;
 
+    // Leaving the initial upright position toward smaller angles is not a flip.
+    // The arm must cross the next upright boundary, at -pi.
+    const int descending_flip = first_flip_sample<double>({
+        Sample{pi}, Sample{pi - 0.1}, Sample{-pi}, Sample{-pi - 0.1},
+    });
+    const double invalid_angle = std::numeric_limits<double>::quiet_NaN();
     return first_flip_sample<double>({Sample{pi - 0.1}, Sample{pi}, Sample{pi + 0.1}}) == 2
         && first_flip_sample<double>({Sample{-pi + 0.1}, Sample{-pi - 0.1}}) == 1
         && first_flip_sample<double>({Sample{pi - 0.1}, Sample{pi}, Sample{pi - 0.1}}) == no_turn
         && first_flip_sample<double>({Sample{pi}, Sample{pi + 0.1}}) == no_turn
+        && descending_flip == 3
+        && first_flip_sample<double>({}) == no_turn
+        && first_flip_sample<double>({Sample{pi - 0.1}, Sample{invalid_angle}, Sample{pi + 0.1}}) == no_turn
         && first_flip_sample<double>({Sample{3.0 * pi - 0.1}, Sample{3.0 * pi + 0.1}}) == 1;
 }
 
