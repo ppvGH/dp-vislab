@@ -8,8 +8,9 @@
 
 dp-vislab maps the motion of a double pendulum in the browser and in Python.
 Each point represents a double pendulum starting at angles θ₁ and θ₂. Its
-color shows when either rod first crosses the upward vertical. Open **Info**
-in the demo for details about the physical model. The C++ core uses a
+color shows when either rod first crosses the upward vertical. 
+Map generation uses WebGPU in the browser and supports optional CUDA acceleration in the local Python package. 
+Open **Info** in the demo for details about the physical model. The C++ core uses a
 fixed-step fourth-order Runge–Kutta integrator.
 
 ## Web demo
