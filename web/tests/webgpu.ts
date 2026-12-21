@@ -5,6 +5,8 @@ import { playbackFrameCount, simulateTrajectory, type State } from "../src/traje
 import { modelName, UNIFORM_RODS, type PendulumModel } from "../src/pendulum-model";
 import { boxPosition, cellBounds, centeredSquare, flipColor, flipColors, insetWindow, mapPixel, panWindow, REGION_PADDING, REGION_SAMPLE_SIDE, REGION_SIDE, REGION_VIEW_SIDE, sampleRegion, windowBounds, zoomWindow } from "../src/map-view";
 
+const softwareGpu = new URLSearchParams(location.search).has("software-gpu");
+
 function check(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
@@ -90,9 +92,9 @@ async function testTimeSteps() {
 }
 
 async function testGenerationEstimate() {
-  const size = await gpuGridLimit() >= 1024 ? 1024 : 96;
+  const size = !softwareGpu && await gpuGridLimit() >= 1024 ? 1024 : 96;
   const dt = 0.01;
-  const steps = 3000;
+  const steps = softwareGpu ? 600 : 3000;
   const signal = new AbortController().signal;
   const estimates: number[] = [];
   for (let trial = 0; trial < 3; trial++) {
@@ -105,6 +107,8 @@ async function testGenerationEstimate() {
   }
   const actual = (performance.now() - start) / 1000;
   const report = `estimates ${estimates.map(seconds => seconds.toFixed(2)).join(", ")} s, actual ${actual.toFixed(2)} s`;
+  check(estimates.every(seconds => Number.isFinite(seconds) && seconds > 0), "The estimator returned an invalid duration");
+  if (softwareGpu) return report;
   // Keep slack for GPU clocks and browser scheduling on fast runs.
   check(estimates.every(seconds => Math.abs(seconds - actual) <= Math.max(0.2, actual * 0.45)),
     `The generation estimates are too far from the measured runtime (${report})`);
@@ -208,7 +212,7 @@ async function testScaling() {
     const signal = new AbortController().signal;
     const pixels = previewSize(size);
     const stride = size / pixels;
-    const steps = 40;
+    const steps = softwareGpu ? 12 : 40;
     let finished = false;
     for await (const frame of generateGpuMap(size, 0.01, steps, signal)) {
       check(frame.firstFlips.length === pixels ** 2, "The preview exceeded the display grid");

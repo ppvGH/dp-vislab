@@ -139,8 +139,26 @@ is in `web/dist`.
 
 ## Test the web demo
 
+Run the browser suites from the repository root with the Emscripten SDK active.
+
+```console
+npm --prefix web ci
+npm --prefix web run build:wasm
+npm --prefix web exec -- playwright install --no-shell chromium
+npm --prefix web run test:browser -- --software-gpu
+```
+
+The runner starts Vite and Chromium, checks wheel zoom, right-drag panning,
+and keyboard reset in the demo, and runs the three browser test pages.
+It writes the TypeScript coverage report to
+`web/coverage/index.html`. Coverage includes the React components and workers
+in `web/src`. CI uses SwiftShader and uploads the report as
+`typescript-coverage`. Run without `--software-gpu` on a WebGPU-capable machine
+to include the estimator's hardware timing checks. Both modes exercise the
+8K refinement path.
+
 Start the development server from the repository root after installing the
-web dependencies.
+web dependencies to open the individual test pages directly.
 
 ```console
 npm --prefix web run dev -- --host 127.0.0.1 --port 5173 --strictPort
@@ -179,7 +197,8 @@ the sidebar slider when switching maps with different horizons.
 This browser test uses a sparse 32K tile pyramid to check folder import,
 zoom, pan, native tile addressing, and Single and Multiple playback. A full
 32K export is unnecessary. The file input variant exercises the fallback
-folder picker.
+folder picker and checks that a successful import clears an earlier error.
+The test also checks rejection of invalid manifests and missing or truncated tiles.
 [Open the local map test](http://127.0.0.1:5173/dp-vislab/tests/local-maps.html) ·
 [Open the file input variant](http://127.0.0.1:5173/dp-vislab/tests/local-maps.html?file-input)
 
@@ -331,7 +350,7 @@ gh run watch RUN_ID --exit-status
 Replace `RUN_ID` with the ID from the workflow run. The workflow builds the
 WebAssembly module and publishes `web/dist`. The saved tile datasets and JSON
 snapshot are part of that directory. Maps generated through the demo stay
-in the browser's memory. The workflow also measures C++ and Python line
-coverage and publishes both README badges in `badges/`. After the run succeeds,
-open the live demo and check the default **Uniform rods** map and the Single
-heart demo.
+in the browser's memory. The workflow also measures C++, Python, and TypeScript
+line coverage and publishes the README badges in `badges/`. After the run
+succeeds, open the live demo and check the default **Uniform rods** map and the
+Single heart demo.

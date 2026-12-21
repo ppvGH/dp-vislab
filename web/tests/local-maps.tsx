@@ -24,6 +24,26 @@ function check(value: unknown, message: string): asserts value {
   if (!value) throw new Error(message);
 }
 
+async function checkReadError(read: Promise<unknown>, message: string) {
+  const error = await read.then(() => "", (reason: unknown) => String(reason));
+  check(error.includes(message), `Expected “${message}”, received “${error}”`);
+}
+
+async function checkInvalidTiles() {
+  const manifestFile = (data: TileManifest) => new File([JSON.stringify(data)], "manifest.json");
+  const files = new Map([["manifest.json", manifestFile({ ...manifest, size: 1000 })]]);
+  await checkReadError(readLocalMap("invalid size", { files }), "The map manifest is invalid");
+
+  files.set("manifest.json", manifestFile(manifest));
+  const local = await readLocalMap("incomplete map", { files });
+  const tile = "256/0-0.bin.gz";
+  const read = localTileReader(local);
+  const signal = new AbortController().signal;
+  await checkReadError(read(256, 0, 0, signal), `Missing ${tile}`);
+  files.set(tile, new File([new Uint8Array(4)], "0-0.bin.gz"));
+  await checkReadError(read(256, 0, 0, signal), "The saved map tile has the wrong length");
+}
+
 async function until(condition: () => unknown, message: string, timeout = 12000) {
   const end = performance.now() + timeout;
   while (!condition()) {
@@ -127,6 +147,22 @@ async function checkLocalMap(host: HTMLElement) {
       input.click = () => { opened = true; };
       click("Open local map");
       check(opened, "Open local map did not open the directory input");
+
+      const corrupt = new File(["{"], "manifest.json");
+      Object.defineProperty(corrupt, "webkitRelativePath", { value: "broken/manifest.json" });
+      const brokenFolder = new DataTransfer();
+      brokenFolder.items.add(corrupt);
+      input.files = brokenFolder.files;
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await until(() => host.querySelector('[role="alert"]')?.textContent?.includes("Could not read manifest.json as JSON"),
+        "A malformed manifest did not show a readable import error");
+      click("Info");
+      check(field("Source") === "Saved", "A failed import replaced the active saved map");
+      click("Info");
+
+      click("Select map");
+      await until(() => button("Open local map"), "The directory input could not be reopened after an error");
+      click("Open local map");
       const transfer = new DataTransfer();
       for (const [path, file] of localFiles) {
         Object.defineProperty(file, "webkitRelativePath", { value: `fixture/${path}` });
@@ -136,6 +172,7 @@ async function checkLocalMap(host: HTMLElement) {
       input.dispatchEvent(new Event("change", { bubbles: true }));
     }
     await until(() => canvas() && withColor(canvas()!, [color(300)]), "The local overview did not render");
+    check(!host.querySelector('[role="alert"]'), "A successful import did not clear the error");
     click("Info");
     await until(() => field("Source") === "Local folder", "The local map was not selected");
     check(field("Grid size") === "32768 × 32768" && field("Precision") === "float64"
@@ -198,10 +235,12 @@ async function checkLocalMap(host: HTMLElement) {
 
 const output = document.querySelector<HTMLElement>("#result")!;
 try {
+  await checkInvalidTiles();
   await checkLocalMap(document.querySelector<HTMLElement>("#viewer")!);
   output.dataset.result = "pass";
   output.textContent = "PASS: sparse 32K folder, tile addressing, zoom and pan, native detail, and Single and Multiple playback without WebGPU."
-    + (new URLSearchParams(location.search).has("file-input") ? " Directory input fallback." : "");
+    + " Invalid manifests and missing or truncated tiles are rejected."
+    + (new URLSearchParams(location.search).has("file-input") ? " The directory input recovers after a failed import." : "");
 } catch (error) {
   output.dataset.result = "fail";
   output.textContent = "FAIL: " + String(error);

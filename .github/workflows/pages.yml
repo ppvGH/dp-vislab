@@ -26,15 +26,14 @@ jobs:
 
       - uses: actions/configure-pages@v6
 
-      - name: Build WebAssembly and React
-        working-directory: web
-        run: |
-          git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
-          "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
-          "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
-          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          npm ci
-          npm run build
+      - name: Install web dependencies
+        run: npm --prefix web ci
+
+      - name: Build WebAssembly and test the web demo
+        uses: ./.github/actions/test-web
+
+      - name: Build the site
+        run: npm --prefix web run build:site
 
       - name: Generate C++ coverage
         uses: ./.github/actions/cpp-coverage
@@ -45,6 +44,7 @@ jobs:
         run: |
           mkdir -p web/dist/badges
           cp build/coverage/report/cpp-coverage.svg web/dist/badges/
+          cp web/coverage/typescript-coverage.svg web/dist/badges/
           python -m pip install . coverage==7.18.0
           python -m coverage run --source=dp_vislab -m unittest discover -s tests -p test_api.py -v
           python -m coverage json -o build/coverage/python-pages.json

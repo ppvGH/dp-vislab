@@ -10,9 +10,10 @@ permissions:
   contents: read
 
 jobs:
-  web-lint:
-    name: Web lint
+  web-tests:
+    name: Web lint and browser tests
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
 
     steps:
       - name: Check out source
@@ -30,6 +31,16 @@ jobs:
 
       - name: Run Oxlint
         run: npm --prefix web run lint
+
+      - name: Run browser tests and generate TypeScript coverage
+        uses: ./.github/actions/test-web
+
+      - name: Upload TypeScript coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: typescript-coverage
+          path: web/coverage/
+          if-no-files-found: error
 
   native-tests:
     name: Native C++ tests

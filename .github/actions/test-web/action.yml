@@ -1,0 +1,24 @@
+name: Test the web demo
+description: Build the WebAssembly module and run the Chromium suites with TypeScript coverage.
+runs:
+  using: composite
+  steps:
+    - name: Build WebAssembly
+      shell: bash
+      working-directory: web
+      run: |
+        git clone --depth 1 --branch 7.0.5 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+        "$RUNNER_TEMP/emsdk/emsdk" install 7.0.5
+        "$RUNNER_TEMP/emsdk/emsdk" activate 7.0.5
+        source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+        npm run build:wasm
+
+    - name: Install Chromium for Playwright
+      shell: bash
+      working-directory: web
+      run: npm exec -- playwright install --with-deps --no-shell chromium
+
+    - name: Run the browser suites with TypeScript coverage
+      shell: bash
+      working-directory: web
+      run: npm run test:browser -- --software-gpu

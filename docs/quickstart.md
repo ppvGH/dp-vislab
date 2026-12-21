@@ -223,10 +223,12 @@ cmake --build build/native --config Release --parallel
 ctest --test-dir build/native -C Release --output-on-failure --no-tests=error
 ```
 
-CTest checks the equilibrium state, the map's early stop at the first flip,
-and integration with parameterized rods.
-The [browser tests](https://github.com/ppvGH/dp-vislab/blob/main/web/README.md#test-the-web-demo) exercise WebGPU and
-WebAssembly separately.
+CTest checks equilibrium, the map's early stop at the first flip, and integration
+with parameterized rods. A trajectory starting at the upward vertical must
+cross the next upright boundary before it registers a flip.
+The [browser tests](https://github.com/ppvGH/dp-vislab/blob/main/web/README.md#test-the-web-demo)
+exercise WebGPU, WebAssembly playback, and local map import. Download the
+`typescript-coverage` artifact from the CI run for line coverage of the web code.
 
 ### View the C++ coverage report
 

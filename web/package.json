@@ -6,8 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build:wasm": "node -e \"require('node:fs').mkdirSync('public/wasm', { recursive: true })\" && em++ --no-entry -std=c++17 -O3 -fexceptions -I../include wasm/trajectory.cpp -lembind -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=web,worker -sALLOW_MEMORY_GROWTH=1 -o public/wasm/pendulum.js",
-    "build": "npm run build:wasm && tsc -b && vite build",
+    "build": "npm run build:wasm && npm run build:site",
+    "build:site": "tsc -b && vite build",
     "lint": "oxlint",
+    "test:browser": "node tests/run-browser.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -20,7 +22,13 @@
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@webgpu/types": "^0.1.74",
+    "istanbul-lib-coverage": "^3.2.2",
+    "istanbul-lib-instrument": "^6.0.3",
+    "istanbul-lib-report": "^3.0.1",
+    "istanbul-lib-source-maps": "^5.0.6",
+    "istanbul-reports": "^3.2.0",
     "oxlint": "^1.97.0",
+    "playwright": "^1.66.1",
     "typescript": "~7.0.2",
     "vite": "^8.4.3"
   }
